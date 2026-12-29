@@ -69,7 +69,54 @@ class VaultStorage:
             rows = conn.execute("SELECT * FROM devices ORDER BY last_seen DESC").fetchall()
             return [dict(r) for r in rows]
 
+    def _device_folder_name(self, device_serial: str) -> str:
+        """Return stable Device_001, Device_002, ... folder name for a device serial."""
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT setting_value FROM user_settings WHERE setting_key = ?",
+                (f"device_folder:{device_serial}",),
+            ).fetchone()
+            if row:
+                return row["setting_value"]
+            existing = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM user_settings WHERE setting_key LIKE 'device_folder:%'"
+            ).fetchone()
+            num = (int(existing["cnt"]) if existing else 0) + 1
+            folder = f"Device_{num:03d}"
+            conn.execute(
+                "INSERT INTO user_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)",
+                (f"device_folder:{device_serial}", folder, utc_now_iso()),
+            )
+            return folder
+
+    @staticmethod
+    def _structured_category_dir(category: str, relative_path: str) -> str:
+        ext = Path(relative_path).suffix.lower()
+        if category == "media_photos_videos":
+            if ext in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp"):
+                return "Videos"
+            return "Photos"
+        mapping = {
+            "documents_downloads": "Documents",
+            "audio_music": "Audio",
+            "contacts": "Contacts",
+            "sms_messages": "SMS",
+            "call_logs": "CallHistory",
+            "installed_apps": "Applications",
+            "app_apks": "Applications",
+            "whatsapp_media": "Photos",
+            "device_info": "Manifests",
+            "system_settings": "Manifests",
+        }
+        return mapping.get(category, "Documents")
+
     def get_vault_dir(self, backup_id: str) -> Path:
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT vault_path FROM backup_sessions WHERE backup_id = ?", (backup_id,)
+            ).fetchone()
+            if row and row["vault_path"]:
+                return Path(row["vault_path"])
         return self.config.vault_root / backup_id
 
     def create_backup_session(
@@ -80,8 +127,22 @@ class VaultStorage:
         categories: list[str],
         password: str | None = None,
     ) -> tuple[BackupManifest, bytes | None]:
-        vault_dir = self.get_vault_dir(backup_id)
-        (vault_dir / "payload").mkdir(parents=True, exist_ok=True)
+        dev_folder = self._device_folder_name(device.serial)
+        vault_dir = self.config.vault_root / "Devices" / dev_folder / backup_id
+        for sub in (
+            "Photos",
+            "Videos",
+            "Documents",
+            "Audio",
+            "Contacts",
+            "SMS",
+            "CallHistory",
+            "Applications",
+            "Manifests",
+            "Reports",
+            "payload",
+        ):
+            (vault_dir / sub).mkdir(parents=True, exist_ok=True)
 
         encrypted = bool(password)
         salt_b64 = ""
@@ -267,8 +328,11 @@ class VaultStorage:
         manifest_dict["manifest_sha256"] = manifest.manifest_sha256
 
         manifest_path = vault_dir / "manifest.json"
+        manifests_copy = vault_dir / "Manifests" / f"{manifest.backup_id}_manifest.json"
+        manifests_copy.parent.mkdir(parents=True, exist_ok=True)
         manifest_json_str = json.dumps(manifest_dict, indent=2)
         manifest_path.write_text(manifest_json_str, encoding="utf-8")
+        manifests_copy.write_text(manifest_json_str, encoding="utf-8")
 
         device_id = str(manifest.device.get("serial", "unknown"))
         with self.db.transaction() as conn:

@@ -124,6 +124,25 @@ def test_backup_items_metadata_and_no_raw_key_stored(tmp_path: Path) -> None:
         assert key_meta["kdf_algorithm"] == "PBKDF2-HMAC-SHA256"
         assert key_meta["kdf_iterations"] == 310_000
 
+    # Verify Devices/Device_001/<backup_id>/ structured hierarchy & JSON manifest
+    vdir = storage.get_vault_dir("MDBP_DB_01")
+    assert "Devices" in vdir.parts
+    assert "Device_001" in vdir.parts
+    for sub in (
+        "Photos",
+        "Videos",
+        "Documents",
+        "Audio",
+        "Contacts",
+        "SMS",
+        "CallHistory",
+        "Applications",
+        "Manifests",
+        "Reports",
+    ):
+        assert (vdir / sub).is_dir()
+    assert (vdir / "Manifests" / "MDBP_DB_01_manifest.json").exists()
+
     # Ensure neither raw password nor raw key bytes appear anywhere in SQLite file
     raw_db_bytes = cfg.db_path.read_bytes()
     assert secret_pw.encode("utf-8") not in raw_db_bytes

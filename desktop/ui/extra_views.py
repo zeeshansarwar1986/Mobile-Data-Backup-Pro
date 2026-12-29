@@ -256,12 +256,16 @@ class SettingsView(QWidget):
 
     def _save(self) -> None:
         self.config.vault_root = Path(self.vault_edit.text().strip())
-        self.config.reports_edit = Path(self.reports_edit.text().strip())
         self.config.reports_root = Path(self.reports_edit.text().strip())
         self.config.adb_path = self.adb_edit.text().strip() or "adb"
         self.config.companion_port = self.port_spin.value()
         self.config.ensure_dirs()
-        QMessageBox.information(self, "Settings Saved", "Configuration updated for the current session.")
+        from desktop.core.database import DatabaseManager
+
+        db = DatabaseManager(self.config.db_path)
+        db.set_setting("vault_root", str(self.config.vault_root))
+        db.set_setting("reports_root", str(self.config.reports_root))
+        QMessageBox.information(self, "Settings Saved", "Destination folder and configuration saved.")
 
 
 class HelpView(QWidget):

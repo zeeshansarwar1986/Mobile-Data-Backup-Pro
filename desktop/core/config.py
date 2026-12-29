@@ -43,6 +43,12 @@ def resolve_adb_path() -> str:
     return exe_name
 
 
+def get_default_backup_root() -> Path:
+    """Return default Documents/MobileDataBackupPro backup directory."""
+    docs = Path.home() / "Documents" / "MobileDataBackupPro"
+    return docs
+
+
 @dataclass
 class AppConfig:
     app_name: str = "Mobile Data Backup Pro"
@@ -50,8 +56,8 @@ class AppConfig:
     companion_package: str = "com.mobiledatabackup.pro"
     companion_port: int = 29876
     adb_path: str = field(default_factory=resolve_adb_path)
-    vault_root: Path = field(default_factory=lambda: get_app_data_dir() / "vaults")
-    reports_root: Path = field(default_factory=lambda: get_app_data_dir() / "reports")
+    vault_root: Path = field(default_factory=get_default_backup_root)
+    reports_root: Path = field(default_factory=lambda: get_default_backup_root() / "Reports")
     db_path: Path = field(default_factory=lambda: get_app_data_dir() / "mdb_pro.sqlite3")
     companion_apk_path: Path = field(
         default_factory=lambda: Path(__file__).resolve().parents[2]
