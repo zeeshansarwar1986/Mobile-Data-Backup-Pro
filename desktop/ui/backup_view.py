@@ -138,8 +138,14 @@ class BackupView(QWidget):
         dev_outer.addLayout(dest_l)
         layout.addWidget(dev_card)
 
-        # Categories + Security/Engine Options
-        mid_row = QHBoxLayout()
+        from PySide6.QtWidgets import QScrollArea
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_body = QWidget()
+        mid_row = QHBoxLayout(scroll_body)
+        mid_row.setContentsMargins(0, 0, 0, 0)
         mid_row.setSpacing(12)
 
         cat_card = QFrame()
@@ -219,7 +225,8 @@ class BackupView(QWidget):
 
         self.encrypt_check.toggled.connect(self._toggle_pw_fields)
         mid_row.addWidget(sec_card, 1)
-        layout.addLayout(mid_row)
+        scroll.setWidget(scroll_body)
+        layout.addWidget(scroll, 2)
 
         # Action bar
         act_row = QHBoxLayout()

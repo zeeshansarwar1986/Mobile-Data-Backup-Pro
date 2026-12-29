@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
@@ -19,6 +20,9 @@ def run_app(argv: list[str] | None = None, skip_wizard: bool = False) -> int:
     args = argv if argv is not None else sys.argv
     smoke_test = "--smoke-test" in args
 
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
     app = QApplication(args)
     app.setApplicationName("Mobile Data Backup Pro")
     app.setStyleSheet(DARK_QSS)

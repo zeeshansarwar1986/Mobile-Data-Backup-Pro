@@ -53,8 +53,13 @@ class MainWindow(QMainWindow):
         self.restore_manager = RestoreManager(self.config, self.storage, self.adb)
 
         self.setWindowTitle(f"{self.config.app_name} v{self.config.app_version}")
-        self.resize(1260, 800)
-        self.setMinimumSize(980, 660)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(min(1280, int(avail.width() * 0.88)), min(820, int(avail.height() * 0.88)))
+        else:
+            self.resize(1200, 760)
+        self.setMinimumSize(820, 560)
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -62,10 +67,11 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Fixed Sidebar
+        # Fixed Responsive Sidebar
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(250)
+        sidebar.setMinimumWidth(245)
+        sidebar.setMaximumWidth(275)
         sb_outer = QVBoxLayout(sidebar)
         sb_outer.setContentsMargins(14, 16, 10, 14)
         sb_outer.setSpacing(6)
@@ -148,11 +154,14 @@ class MainWindow(QMainWindow):
         sb_layout.setContentsMargins(0, 0, 4, 0)
         sb_layout.setSpacing(3)
 
+        from PySide6.QtCore import QSize
+
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         for idx, (label, icon_enum, _, _) in enumerate(self.nav_specs):
             btn = QPushButton(f"  {label.replace('&', '&&')}")
             btn.setIcon(style.standardIcon(icon_enum))
+            btn.setIconSize(QSize(18, 18))
             btn.setObjectName("NavButton")
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)

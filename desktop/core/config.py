@@ -52,7 +52,7 @@ def get_default_backup_root() -> Path:
 @dataclass
 class AppConfig:
     app_name: str = "Mobile Data Backup Pro"
-    app_version: str = "1.0.1"
+    app_version: str = "1.0.2"
     companion_package: str = "com.mobiledatabackup.pro"
     companion_port: int = 29876
     adb_path: str = field(default_factory=resolve_adb_path)
