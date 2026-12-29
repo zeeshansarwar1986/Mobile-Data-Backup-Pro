@@ -75,7 +75,7 @@ class StorageBarChart(QWidget):
             return
 
         max_val = max((b[1] for b in self.bars), default=1) or 1
-        row_h = max(24, (self.height() - 16) // max(len(self.bars), 1))
+        row_h = min(34, max(24, (self.height() - 16) // max(len(self.bars), 1)))
         label_w = 135
         bar_area_w = max(60, self.width() - label_w - 80)
 

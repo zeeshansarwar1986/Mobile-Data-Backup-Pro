@@ -151,7 +151,7 @@ class MainWindow(QMainWindow):
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         for idx, (label, icon_enum, _, _) in enumerate(self.nav_specs):
-            btn = QPushButton(f"  {label}")
+            btn = QPushButton(f"  {label.replace('&', '&&')}")
             btn.setIcon(style.standardIcon(icon_enum))
             btn.setObjectName("NavButton")
             btn.setCheckable(True)
