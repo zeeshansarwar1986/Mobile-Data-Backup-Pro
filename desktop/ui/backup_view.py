@@ -84,9 +84,9 @@ class BackupView(QWidget):
         layout = QVBoxLayout(self)
         layout.setSpacing(14)
 
-        title = QLabel("Create Authorized Backup")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
+        self.page_title = QLabel("Create Authorized Backup")
+        self.page_title.setObjectName("PageTitle")
+        layout.addWidget(self.page_title)
 
         # Device selector card
         dev_card = QFrame()
@@ -176,6 +176,14 @@ class BackupView(QWidget):
 
         self.start_btn.clicked.connect(self._on_start)
         self.cancel_btn.clicked.connect(self._on_cancel)
+
+    def apply_preset(self, title: str, categories: list[str] | None) -> None:
+        self.page_title.setText(title)
+        if categories is None:
+            return
+        cat_set = set(categories)
+        for key, cb in self.cat_checks.items():
+            cb.setChecked(key in cat_set)
 
     def _toggle_pw_fields(self, checked: bool) -> None:
         self.pass_input.setEnabled(checked)

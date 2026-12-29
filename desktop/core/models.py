@@ -27,6 +27,8 @@ class DataCategory(str, Enum):
     CALENDAR = "calendar"
     MEDIA_PHOTOS_VIDEOS = "media_photos_videos"
     DOCUMENTS_DOWNLOADS = "documents_downloads"
+    AUDIO_MUSIC = "audio_music"
+    WHATSAPP_MEDIA = "whatsapp_media"
     INSTALLED_APPS = "installed_apps"
     APP_APKS = "app_apks"
     SYSTEM_SETTINGS = "system_settings"
@@ -40,6 +42,8 @@ CATEGORY_LABELS: dict[DataCategory, str] = {
     DataCategory.CALENDAR: "Calendar Events (Companion API)",
     DataCategory.MEDIA_PHOTOS_VIDEOS: "Photos & Videos (DCIM / Pictures / Movies)",
     DataCategory.DOCUMENTS_DOWNLOADS: "Documents & Downloads (ADB / MTP)",
+    DataCategory.AUDIO_MUSIC: "Audio & Music (Music / Podcasts / Recordings)",
+    DataCategory.WHATSAPP_MEDIA: "WhatsApp Media (Images / Video / Voice Notes)",
     DataCategory.INSTALLED_APPS: "Installed Applications Inventory",
     DataCategory.APP_APKS: "User Application APKs",
     DataCategory.SYSTEM_SETTINGS: "Authorized System & Global Settings",

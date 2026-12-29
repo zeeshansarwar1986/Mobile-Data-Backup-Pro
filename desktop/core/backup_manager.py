@@ -153,6 +153,31 @@ class BackupManager:
                         staging_dir=staging_dir / "docs",
                     )
 
+                elif cat == DataCategory.AUDIO_MUSIC.value:
+                    self._backup_media_or_docs(
+                        device=device,
+                        manifest=manifest,
+                        key=key,
+                        category=cat,
+                        remote_dirs=["/sdcard/Music", "/sdcard/Podcasts", "/sdcard/Recordings"],
+                        mtp_folders=["Music", "Podcasts", "Recordings"],
+                        staging_dir=staging_dir / "audio",
+                    )
+
+                elif cat == DataCategory.WHATSAPP_MEDIA.value:
+                    self._backup_media_or_docs(
+                        device=device,
+                        manifest=manifest,
+                        key=key,
+                        category=cat,
+                        remote_dirs=[
+                            "/sdcard/Android/media/com.whatsapp/WhatsApp/Media",
+                            "/sdcard/WhatsApp/Media",
+                        ],
+                        mtp_folders=["WhatsApp"],
+                        staging_dir=staging_dir / "whatsapp",
+                    )
+
                 elif cat == DataCategory.INSTALLED_APPS.value:
                     self._backup_installed_apps(device, manifest, key, companion_client)
 
