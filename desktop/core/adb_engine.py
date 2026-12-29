@@ -192,6 +192,16 @@ class AdbEngine:
         self._run(["shell", "mkdir", "-p", remote_dir], serial=serial, timeout=10)
         self._run(["push", str(local_path), remote_path], serial=serial, timeout=120, check=True)
 
+    def remote_file_exists(self, serial: str, remote_path: str) -> bool:
+        proc = self._run(["shell", f"test -e '{remote_path}' && echo EXISTS"], serial=serial, timeout=8)
+        return proc.returncode == 0 and "EXISTS" in proc.stdout
+
+    def remote_file_sha256(self, serial: str, remote_path: str) -> str:
+        proc = self._run(["shell", f"sha256sum '{remote_path}' 2>/dev/null"], serial=serial, timeout=15)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip().split()[0]
+        return ""
+
     def list_third_party_packages(self, serial: str) -> list[tuple[str, str]]:
         """Return list of (apk_remote_path, package_name) for user-installed apps."""
         proc = self._run(["shell", "pm", "list", "packages", "-3", "-f"], serial=serial, timeout=15)

@@ -37,6 +37,12 @@ class FakeAdb:
     def push_file(self, serial: str, local_path: Path, remote_path: str) -> None:
         self.pushed.append((remote_path, local_path.read_bytes()))
 
+    def remote_file_exists(self, serial: str, remote_path: str) -> bool:
+        return False
+
+    def remote_file_sha256(self, serial: str, remote_path: str) -> str:
+        return ""
+
     def list_third_party_packages(self, serial: str) -> list[tuple[str, str]]:
         return [("/data/app/com.example.app/base.apk", "com.example.app")]
 
