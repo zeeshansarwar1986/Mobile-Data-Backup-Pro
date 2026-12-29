@@ -104,44 +104,44 @@ class DeviceInfoView(QWidget):
 
 
 class SecurityCenterView(QWidget):
-    """Displays encryption posture, key management parameters, and SQLite audit logs."""
+    """Displays encryption status indicators, key management posture, and SQLite audit trail."""
 
     def __init__(self, storage: VaultStorage, parent=None) -> None:
         super().__init__(parent)
         self.storage = storage
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         header = QHBoxLayout()
-        title = QLabel("Security Center & Audit Logs")
+        title = QLabel("Security Center & Audit Trail")
         title.setObjectName("PageTitle")
         header.addWidget(title)
         header.addStretch()
-        refresh_btn = QPushButton("Refresh Audit Logs")
+        refresh_btn = QPushButton("Refresh Security Status")
         refresh_btn.setObjectName("SecondaryBtn")
         refresh_btn.clicked.connect(self.refresh)
         header.addWidget(refresh_btn)
         layout.addLayout(header)
 
+        # Encryption Status Indicator + Posture Card
         posture = QFrame()
         posture.setObjectName("Card")
         apply_card_shadow(posture)
         pl = QVBoxLayout(posture)
-        pl_title = QLabel("Cryptographic & Authorization Posture")
-        pl_title.setObjectName("SectionTitle")
-        pl.addWidget(pl_title)
+        self.enc_indicator_lbl = QLabel("Encryption Status: Checking vaults...")
+        self.enc_indicator_lbl.setObjectName("SectionTitle")
+        pl.addWidget(self.enc_indicator_lbl)
         pl.addWidget(
             QLabel(
-                "• Vault Cipher: AES-256-GCM (4 MiB chunked streaming, unique per-chunk nonces & AAD)\n"
-                "• Key Derivation: PBKDF2-HMAC-SHA256 (310,000 iterations, 256-bit random salt)\n"
-                "• Integrity: Per-file SHA-256 + canonical signed manifest.json + encrypted key-check token\n"
-                "• Authorization: Explicit operator consent required before every backup"
+                "• Cipher & KDF: AES-256-GCM (4 MiB chunked) + PBKDF2-HMAC-SHA256 (310,000 iterations)\n"
+                "• Integrity & Keys: SHA-256 manifest signing; raw passwords & AES keys are never stored in SQLite\n"
+                "• Privacy Guarantee: 100% offline local operation — zero silent collection or external transmission"
             )
         )
         layout.addWidget(posture)
 
-        consent_lbl = QLabel("User Authorization & Consent Audit Log")
+        consent_lbl = QLabel("Device Authorization & Consent Records")
         consent_lbl.setObjectName("SectionTitle")
         layout.addWidget(consent_lbl)
         self.consent_table = QTableWidget(0, 5)
@@ -152,7 +152,7 @@ class SecurityCenterView(QWidget):
         self.consent_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.consent_table, 1)
 
-        ver_lbl = QLabel("Verification Integrity Audit Log")
+        ver_lbl = QLabel("Verification & Security Audit Trail")
         ver_lbl.setObjectName("SectionTitle")
         layout.addWidget(ver_lbl)
         self.ver_table = QTableWidget(0, 5)
@@ -164,6 +164,20 @@ class SecurityCenterView(QWidget):
         layout.addWidget(self.ver_table, 1)
 
     def refresh(self) -> None:
+        backups = self.storage.list_backups()
+        enc_cnt = sum(1 for b in backups if b.get("encrypted"))
+        total_cnt = len(backups)
+        if total_cnt == 0:
+            self.enc_indicator_lbl.setText("Encryption Status Indicator: Ready (No backup vaults yet)")
+        elif enc_cnt == total_cnt:
+            self.enc_indicator_lbl.setText(
+                f"Encryption Status Indicator: PROTECTED ({enc_cnt}/{total_cnt} vaults AES-256-GCM encrypted)"
+            )
+        else:
+            self.enc_indicator_lbl.setText(
+                f"Encryption Status Indicator: MIXED ({enc_cnt}/{total_cnt} vaults encrypted)"
+            )
+
         logs = self.storage.get_audit_logs()
         self.consent_table.setRowCount(0)
         for r, row in enumerate(logs["consent_logs"]):
