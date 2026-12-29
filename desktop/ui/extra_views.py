@@ -392,15 +392,56 @@ class SettingsView(QWidget):
         QMessageBox.information(self, "Log Management", f"Pruned {deleted} audit log(s) older than 90 days.")
 
     def _check_updates(self) -> None:
-        apk_ready = "Ready" if self.config.companion_apk_path.exists() else "Not Built"
-        QMessageBox.information(
+        from desktop.core.updater import UpdateChecker, is_newer_version
+
+        checker = UpdateChecker()
+        try:
+            release = checker.fetch_latest_release()
+        except Exception as exc:
+            QMessageBox.information(
+                self,
+                "Application Updates",
+                f"Current Version: v{self.config.app_version}\n"
+                f"Could not reach GitHub Releases ({exc}).\n\n"
+                "All existing backups and database records remain safe and untouched.",
+            )
+            return
+
+        if not is_newer_version(release.version, self.config.app_version):
+            QMessageBox.information(
+                self,
+                "Up to Date",
+                f"Current Version: v{self.config.app_version}\n"
+                f"Latest Released Version: {release.tag_name}\n\n"
+                "You are running the latest version of Mobile Data Backup Pro.",
+            )
+            return
+
+        ans = QMessageBox.question(
             self,
-            "Application Updates",
-            f"Mobile Data Backup Pro v{self.config.app_version}\n"
-            f"Android Companion APK: {apk_ready}\n\n"
-            "Offline Privacy Mode: Automatic background network checks are disabled. "
-            "You are running the latest local build.",
+            "Update Available",
+            f"Current Version: v{self.config.app_version}\n"
+            f"Available Update: {release.tag_name} ({release.name})\n\n"
+            "Do you want to download and SHA-256 verify the Windows installer?\n"
+            "(Existing backups and SQLite database records will be preserved.)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        target_dir = Path.home() / "Downloads"
+        try:
+            exe_path, sha = checker.download_and_verify(release, target_dir)
+            QMessageBox.information(
+                self,
+                "Update Verified & Ready",
+                f"Installer downloaded and SHA-256 verified:\n{exe_path}\n\n"
+                f"SHA-256: {sha}\n\n"
+                "Close Mobile Data Backup Pro and run the installer to upgrade safely.",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Update Download Failed", str(exc))
 
     def _save(self) -> None:
         self.config.vault_root = Path(self.vault_edit.text().strip())
