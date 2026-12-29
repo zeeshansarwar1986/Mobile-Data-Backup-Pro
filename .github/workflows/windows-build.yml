@@ -1,0 +1,34 @@
+name: Windows x64 Installer Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup -y
+
+      - name: Run PowerShell Build Pipeline (build.ps1)
+        shell: pwsh
+        run: .\build.ps1
+
+      - name: Upload Installer & SHA-256 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileDataBackupPro_Setup_x64
+          path: |
+            dist/installer/MobileDataBackupPro_Setup.exe
+            dist/installer/MobileDataBackupPro_Setup.exe.sha256
