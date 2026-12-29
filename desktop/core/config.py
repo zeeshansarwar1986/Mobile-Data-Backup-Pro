@@ -19,13 +19,37 @@ def get_app_data_dir() -> Path:
     return path
 
 
+def resolve_adb_path() -> str:
+    """Locate ADB Platform Tools executable (bundled, PATH, or standard Android SDK location)."""
+    import shutil
+
+    exe_name = "adb.exe" if sys.platform == "win32" else "adb"
+    bundled = Path(__file__).resolve().parents[2] / "platform-tools" / exe_name
+    if bundled.exists():
+        return str(bundled)
+    on_path = shutil.which(exe_name)
+    if on_path:
+        return on_path
+    if sys.platform == "win32":
+        local_sdk = (
+            Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+            / "Android"
+            / "Sdk"
+            / "platform-tools"
+            / "adb.exe"
+        )
+        if local_sdk.exists():
+            return str(local_sdk)
+    return exe_name
+
+
 @dataclass
 class AppConfig:
     app_name: str = "Mobile Data Backup Pro"
     app_version: str = "1.0.0"
     companion_package: str = "com.mobiledatabackup.pro"
     companion_port: int = 29876
-    adb_path: str = "adb"
+    adb_path: str = field(default_factory=resolve_adb_path)
     vault_root: Path = field(default_factory=lambda: get_app_data_dir() / "vaults")
     reports_root: Path = field(default_factory=lambda: get_app_data_dir() / "reports")
     db_path: Path = field(default_factory=lambda: get_app_data_dir() / "mdb_pro.sqlite3")

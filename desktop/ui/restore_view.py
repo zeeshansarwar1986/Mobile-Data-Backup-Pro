@@ -1,10 +1,11 @@
-"""Restore and cryptographic verification view."""
+"""Restore and cryptographic verification view with QThread background workers."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, Callable
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -27,6 +29,24 @@ from desktop.core.models import DeviceInfo
 from desktop.core.restore_manager import RestoreManager
 from desktop.core.storage import VaultStorage
 from desktop.core.verifier import BackupVerifier
+
+
+class RestoreTaskWorker(QThread):
+    progress = Signal(int, str)
+    finished_ok = Signal(str, object)
+    failed = Signal(str)
+
+    def __init__(self, task_name: str, fn: Callable[[], Any]) -> None:
+        super().__init__()
+        self.task_name = task_name
+        self.fn = fn
+
+    def run(self) -> None:
+        try:
+            res = self.fn()
+            self.finished_ok.emit(self.task_name, res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
 
 
 class RestoreView(QWidget):
@@ -44,6 +64,7 @@ class RestoreView(QWidget):
         self.verifier = verifier
         self.restore_manager = restore_manager
         self.devices: list[DeviceInfo] = []
+        self.worker: RestoreTaskWorker | None = None
 
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
@@ -88,15 +109,23 @@ class RestoreView(QWidget):
         cl.addLayout(btn_row)
         layout.addWidget(ctrl_card)
 
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setValue(0)
+        layout.addWidget(self.progress_bar)
+
         self.log_box = QPlainTextEdit()
         self.log_box.setReadOnly(True)
-        self.log_box.setMaximumHeight(160)
+        self.log_box.setMaximumHeight(150)
         layout.addWidget(self.log_box)
 
         self.verify_btn.clicked.connect(self._on_verify)
         self.export_btn.clicked.connect(self._on_export)
         self.restore_btn.clicked.connect(self._on_restore)
         self.delete_btn.clicked.connect(self._on_delete)
+
+    def _set_busy(self, busy: bool) -> None:
+        for btn in (self.verify_btn, self.export_btn, self.restore_btn, self.delete_btn):
+            btn.setEnabled(not busy)
 
     def set_devices(self, devices: list[DeviceInfo]) -> None:
         self.devices = devices
@@ -133,6 +162,47 @@ class RestoreView(QWidget):
         )
         return pw if ok else ""
 
+    def _launch_worker(self, task_name: str, fn: Callable[[], Any]) -> None:
+        self._set_busy(True)
+        self.progress_bar.setValue(0)
+        self.worker = RestoreTaskWorker(task_name, fn)
+        self.worker.progress.connect(self._on_progress)
+        self.worker.finished_ok.connect(self._on_task_finished)
+        self.worker.failed.connect(self._on_task_failed)
+        self.worker.start()
+
+    def _on_progress(self, pct: int, msg: str) -> None:
+        self.progress_bar.setValue(pct)
+        self.log_box.appendPlainText(f"[{pct}%] {msg}")
+
+    def _on_task_finished(self, task_name: str, res: Any) -> None:
+        self._set_busy(False)
+        self.progress_bar.setValue(100)
+        if task_name == "verify":
+            self.log_box.appendPlainText(f"[VERIFY] {res.summary}")
+            if res.passed:
+                QMessageBox.information(self, "Verification Passed", res.summary)
+            else:
+                QMessageBox.warning(self, "Verification Failed", res.summary)
+        elif task_name == "export":
+            msg = f"Exported {res.restored_items}/{res.total_items} items."
+            self.log_box.appendPlainText(f"[EXPORT] {msg}")
+            QMessageBox.information(self, "Export Complete", msg)
+        elif task_name == "restore":
+            msg = (
+                f"Restored {res.restored_items}/{res.total_items} items "
+                f"(Skipped: {res.skipped_items}, Failed: {len(res.failed_items)})."
+            )
+            self.log_box.appendPlainText(f"[RESTORE] {msg}")
+            for w in res.warnings:
+                self.log_box.appendPlainText(f"[WARN] {w}")
+            QMessageBox.information(self, "Restore Complete", msg)
+
+    def _on_task_failed(self, err: str) -> None:
+        self._set_busy(False)
+        self.log_box.appendPlainText(f"[ERROR] {err}")
+        QMessageBox.critical(self, "Operation Failed", err)
+
     def _on_verify(self) -> None:
         sel = self._selected_backup()
         if not sel:
@@ -141,15 +211,19 @@ class RestoreView(QWidget):
         pw = self._prompt_password(encrypted)
         if encrypted and pw == "":
             return
-        try:
-            res = self.verifier.verify_backup(backup_id, password=pw)
-            self.log_box.appendPlainText(f"[VERIFY {backup_id}] {res.summary}")
-            if res.passed:
-                QMessageBox.information(self, "Verification Passed", res.summary)
-            else:
-                QMessageBox.warning(self, "Verification Failed", res.summary)
-        except Exception as exc:
-            QMessageBox.critical(self, "Verification Error", str(exc))
+
+        def run():
+            return self.verifier.verify_backup(
+                backup_id,
+                password=pw,
+                progress_cb=lambda idx, total, path: self.worker.progress.emit(
+                    int((idx / max(total, 1)) * 100), f"Verifying {path}..."
+                )
+                if self.worker
+                else None,
+            )
+
+        self._launch_worker("verify", run)
 
     def _on_export(self) -> None:
         sel = self._selected_backup()
@@ -162,13 +236,18 @@ class RestoreView(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Select Export Destination Folder")
         if not folder:
             return
-        try:
-            res = self.restore_manager.export_decrypted(backup_id, Path(folder), password=pw)
-            msg = f"Exported {res.restored_items}/{res.total_items} items to {folder}."
-            self.log_box.appendPlainText(msg)
-            QMessageBox.information(self, "Export Complete", msg)
-        except Exception as exc:
-            QMessageBox.critical(self, "Export Error", str(exc))
+
+        def run():
+            return self.restore_manager.export_decrypted(
+                backup_id,
+                Path(folder),
+                password=pw,
+                progress_cb=lambda pct, msg: self.worker.progress.emit(pct, msg)
+                if self.worker
+                else None,
+            )
+
+        self._launch_worker("export", run)
 
     def _on_restore(self) -> None:
         sel = self._selected_backup()
@@ -183,15 +262,18 @@ class RestoreView(QWidget):
         if encrypted and pw == "":
             return
         device = self.devices[idx]
-        try:
-            res = self.restore_manager.restore_to_device(backup_id, device, password=pw)
-            msg = f"Restored {res.restored_items}/{res.total_items} items (Skipped: {res.skipped_items}, Failed: {len(res.failed_items)})."
-            self.log_box.appendPlainText(msg)
-            for w in res.warnings:
-                self.log_box.appendPlainText(f"[WARN] {w}")
-            QMessageBox.information(self, "Restore Complete", msg)
-        except Exception as exc:
-            QMessageBox.critical(self, "Restore Error", str(exc))
+
+        def run():
+            return self.restore_manager.restore_to_device(
+                backup_id,
+                device,
+                password=pw,
+                progress_cb=lambda pct, msg: self.worker.progress.emit(pct, msg)
+                if self.worker
+                else None,
+            )
+
+        self._launch_worker("restore", run)
 
     def _on_delete(self) -> None:
         sel = self._selected_backup()
