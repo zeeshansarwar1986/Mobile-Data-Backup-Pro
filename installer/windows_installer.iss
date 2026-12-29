@@ -35,9 +35,16 @@ SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousAppDir=yes
+CloseApplications=yes
+RestartApplications=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Dirs]
+Name: "{localappdata}\MobileDataBackupPro"
+Name: "{userdocs}\MobileDataBackupPro"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
@@ -56,3 +63,26 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  AppDataDir, BackupDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    AppDataDir := ExpandConstant('{localappdata}\MobileDataBackupPro');
+    BackupDir := ExpandConstant('{userdocs}\MobileDataBackupPro');
+    if DirExists(AppDataDir) or DirExists(BackupDir) then
+    begin
+      if MsgBox(
+        'Do you also want to delete your Mobile Data Backup Pro settings and backup data?' + #13#10 +
+        'Choose NO (recommended) to keep all your backups and SQLite catalog intact.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
+        if DirExists(AppDataDir) then DelTree(AppDataDir, True, True, True);
+        if DirExists(BackupDir) then DelTree(BackupDir, True, True, True);
+      end;
+    end;
+  end;
+end;
