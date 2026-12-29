@@ -78,11 +78,14 @@ class DeviceInfoView(QWidget):
         free_gb = f"{d.storage_free_bytes / (1024**3):.2f} GB" if d.storage_free_bytes else "N/A"
         rows = [
             ("Display Name", d.display_name),
-            ("Serial Number", d.serial),
+            ("Serial Number (Masked)", d.masked_serial),
             ("Manufacturer", d.manufacturer),
             ("Model", d.model),
             ("Android Version", f"{d.android_version} (API / SDK {d.sdk_int})"),
-            ("ADB State", d.adb_state),
+            ("Device Supported", "Yes" if d.supported else "No (Requires Android 6.0+ / SDK 23+)"),
+            ("Connection Status", d.connection_status),
+            ("Authorization Status", d.authorization_status),
+            ("USB Debugging", "Enabled" if d.usb_debugging_enabled else "Disabled"),
             ("MTP / WPD Available", "Yes" if d.mtp_available else "No"),
             ("Companion App Installed", "Yes" if d.companion_installed else "No"),
             ("Battery Level", f"{d.battery_level}%" if d.battery_level >= 0 else "N/A"),

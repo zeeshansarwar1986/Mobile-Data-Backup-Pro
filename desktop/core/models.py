@@ -66,13 +66,50 @@ class DeviceInfo:
     battery_level: int = -1
     storage_free_bytes: int = 0
     storage_total_bytes: int = 0
+    supported: bool = True
     last_seen: str = field(default_factory=utc_now_iso)
+
+    @property
+    def masked_serial(self) -> str:
+        """Return a privacy-preserving masked serial for UI display."""
+        s = self.serial or ""
+        if len(s) <= 6:
+            return "*" * len(s)
+        return f"{s[:3]}{'*' * (len(s) - 6)}{s[-3:]}"
+
+    @property
+    def usb_debugging_enabled(self) -> bool:
+        return self.adb_state in ("device", "unauthorized", "offline")
+
+    @property
+    def authorization_status(self) -> str:
+        if self.adb_state == "device":
+            return "Authorized"
+        if self.adb_state == "unauthorized":
+            return "Unauthorized (Accept RSA prompt on phone)"
+        if self.adb_state == "offline":
+            return "Offline (Reconnect USB cable)"
+        if self.adb_state == "mtp_only":
+            return "USB Debugging Disabled (MTP Only)"
+        return "Disconnected"
+
+    @property
+    def connection_status(self) -> str:
+        if self.adb_state == "device" and self.mtp_available:
+            return "Connected (ADB + MTP)"
+        if self.adb_state == "device":
+            return "Connected (ADB)"
+        if self.mtp_available:
+            return "Connected (MTP Only)"
+        if self.adb_state in ("unauthorized", "offline"):
+            return f"USB Attached ({self.adb_state})"
+        return "Disconnected"
 
     @property
     def display_name(self) -> str:
         if self.manufacturer != "Unknown" and self.model != "Unknown Device":
             return f"{self.manufacturer} {self.model}"
-        return self.model or self.serial
+        return self.model or self.masked_serial
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

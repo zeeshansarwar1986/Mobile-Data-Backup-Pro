@@ -64,9 +64,9 @@ class DevicesView(QWidget):
         dl.addWidget(self.apk_status_lbl)
         layout.addWidget(diag_card)
 
-        self.table = QTableWidget(0, 7)
+        self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
-            ["Serial", "Device", "Android", "ADB State", "MTP", "Companion", "Battery"]
+            ["Serial (Masked)", "Device", "Android", "Connection", "Authorization", "USB Debug", "Companion", "Battery"]
         )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -111,13 +111,17 @@ class DevicesView(QWidget):
         self.table.setRowCount(0)
         for idx, d in enumerate(self.devices):
             self.table.insertRow(idx)
-            self.table.setItem(idx, 0, QTableWidgetItem(d.serial))
+            self.table.setItem(idx, 0, QTableWidgetItem(d.masked_serial))
             self.table.setItem(idx, 1, QTableWidgetItem(d.display_name))
-            self.table.setItem(idx, 2, QTableWidgetItem(f"{d.android_version} (SDK {d.sdk_int})"))
-            self.table.setItem(idx, 3, QTableWidgetItem(d.adb_state))
-            self.table.setItem(idx, 4, QTableWidgetItem("Yes" if d.mtp_available else "No"))
-            self.table.setItem(idx, 5, QTableWidgetItem("Installed" if d.companion_installed else "Missing"))
-            self.table.setItem(idx, 6, QTableWidgetItem(f"{d.battery_level}%" if d.battery_level >= 0 else "N/A"))
+            android_txt = f"{d.android_version} (SDK {d.sdk_int})" if d.sdk_int else d.android_version
+            if not d.supported:
+                android_txt += " [Unsupported]"
+            self.table.setItem(idx, 2, QTableWidgetItem(android_txt))
+            self.table.setItem(idx, 3, QTableWidgetItem(d.connection_status))
+            self.table.setItem(idx, 4, QTableWidgetItem(d.authorization_status))
+            self.table.setItem(idx, 5, QTableWidgetItem("Enabled" if d.usb_debugging_enabled else "Disabled"))
+            self.table.setItem(idx, 6, QTableWidgetItem("Installed" if d.companion_installed else "Missing"))
+            self.table.setItem(idx, 7, QTableWidgetItem(f"{d.battery_level}%" if d.battery_level >= 0 else "N/A"))
 
         self.devices_updated.emit(self.devices)
         return self.devices

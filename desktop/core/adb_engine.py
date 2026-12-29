@@ -35,17 +35,44 @@ class AdbEngine:
         if serial:
             cmd.extend(["-s", serial])
         cmd.extend(args)
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise AdbError(
+                f"USB transfer interrupted or timed out after {timeout}s ({' '.join(args[:2])})."
+            ) from exc
+        except FileNotFoundError as exc:
+            raise AdbError("ADB Platform Tools executable not found.") from exc
+
         if check and proc.returncode != 0:
-            raise AdbError(proc.stderr.strip() or proc.stdout.strip() or f"ADB exited with {proc.returncode}")
+            err = proc.stderr.strip() or proc.stdout.strip() or f"ADB exited with {proc.returncode}"
+            if "unauthorized" in err.lower():
+                raise AdbError("Device is unauthorized. Accept the USB Debugging RSA prompt on the phone.")
+            if "offline" in err.lower() or "not found" in err.lower():
+                raise AdbError("Device disconnected or offline. Check the USB data cable.")
+            raise AdbError(err)
         return proc
+
+    def get_state(self, serial: str) -> str:
+        """Run `adb -s <serial> get-state` and return device/offline/unauthorized/unknown."""
+        if not self.is_available():
+            return "unavailable"
+        proc = self._run(["get-state"], serial=serial, timeout=8)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+        err = (proc.stderr or "").lower()
+        if "unauthorized" in err:
+            return "unauthorized"
+        if "offline" in err:
+            return "offline"
+        return "disconnected"
 
     def list_devices(self, companion_pkg: str = "com.mobiledatabackup.pro") -> list[DeviceInfo]:
         if not self.is_available():
@@ -65,7 +92,11 @@ class AdbEngine:
             serial, state = parts[0], parts[1]
             info = DeviceInfo(serial=serial, adb_state=state)
             if state == "device":
-                self._populate_device_details(info, companion_pkg)
+                # Verify via `adb -s <serial> get-state`
+                verified_state = self.get_state(serial)
+                info.adb_state = verified_state if verified_state != "unavailable" else state
+                if info.adb_state == "device":
+                    self._populate_device_details(info, companion_pkg)
             else:
                 # Extract model hint if present in `devices -l`
                 m = re.search(r"model:(\S+)", line)
@@ -80,10 +111,12 @@ class AdbEngine:
 
     def _populate_device_details(self, info: DeviceInfo, companion_pkg: str) -> None:
         info.manufacturer = self._getprop(info.serial, "ro.product.manufacturer") or "Unknown"
-        info.model = self._getprop(info.serial, "ro.product.model") or info.serial
+        info.model = self._getprop(info.serial, "ro.product.model") or info.masked_serial
         info.android_version = self._getprop(info.serial, "ro.build.version.release") or "Unknown"
         sdk_str = self._getprop(info.serial, "ro.build.version.sdk")
         info.sdk_int = int(sdk_str) if sdk_str.isdigit() else 0
+        if 0 < info.sdk_int < 23:
+            info.supported = False
 
         # Battery
         bat = self._run(["shell", "dumpsys", "battery"], serial=info.serial, timeout=8)
@@ -147,7 +180,12 @@ class AdbEngine:
 
     def pull_file(self, serial: str, remote_path: str, local_path: Path) -> None:
         local_path.parent.mkdir(parents=True, exist_ok=True)
-        self._run(["pull", remote_path, str(local_path)], serial=serial, timeout=120, check=True)
+        try:
+            self._run(["pull", remote_path, str(local_path)], serial=serial, timeout=120, check=True)
+        except AdbError:
+            if local_path.exists():
+                local_path.unlink()
+            raise
 
     def push_file(self, serial: str, local_path: Path, remote_path: str) -> None:
         remote_dir = str(Path(remote_path).parent).replace("\\", "/")
