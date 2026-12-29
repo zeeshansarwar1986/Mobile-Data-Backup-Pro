@@ -3,9 +3,11 @@ import os
 from pathlib import Path
 
 datas = [
-    ('android_companion/app/build/outputs/apk/debug/app-debug.apk', 'android_companion/app/build/outputs/apk/debug'),
     ('installer/assets/app_icon.png', 'installer/assets'),
 ]
+apk_path = Path('android_companion/app/build/outputs/apk/debug/app-debug.apk')
+if apk_path.exists():
+    datas.append((str(apk_path), 'android_companion/app/build/outputs/apk/debug'))
 if Path('platform-tools').exists():
     datas.append(('platform-tools', 'platform-tools'))
 
