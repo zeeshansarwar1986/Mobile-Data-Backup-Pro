@@ -61,6 +61,6 @@ cd android_companion
 gradle assembleDebug
 ```
 
-## Building the Windows Installer (`MobileDataBackupPro_Setup_1.0.0.exe`)
+## Building the Windows Installer (`MobileDataBackupPro_Setup.exe`)
 
-Run `.\build_windows.ps1` in Windows PowerShell (uses PyInstaller + `installer/windows_installer.iss` Inno Setup).
+Run `.\build_windows.ps1` in Windows PowerShell (uses PyInstaller + `installer/windows_installer.iss` Inno Setup for Windows 10/11 x64).

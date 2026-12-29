@@ -26,9 +26,9 @@ pyinstaller --clean --noconfirm mobile_backup_pro.spec
 
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (Test-Path $iscc) {
-    Write-Host "Compiling Windows Installer via Inno Setup..." -ForegroundColor Yellow
+    Write-Host "Compiling Windows x64 Installer via Inno Setup..." -ForegroundColor Yellow
     & $iscc "installer\windows_installer.iss"
-    Write-Host "Installer created in dist\installer\" -ForegroundColor Green
+    Write-Host "Installer ready: dist\installer\MobileDataBackupPro_Setup.exe" -ForegroundColor Green
 } else {
-    Write-Host "Inno Setup 6 not found at $iscc. Portable bundle ready in dist\MobileDataBackupPro\" -ForegroundColor Yellow
+    Write-Host "Inno Setup 6 not found at $iscc. Portable x64 bundle ready in dist\MobileDataBackupPro\" -ForegroundColor Yellow
 }
