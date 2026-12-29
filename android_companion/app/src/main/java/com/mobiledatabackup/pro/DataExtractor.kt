@@ -38,6 +38,27 @@ class DataExtractor(private val context: Context) {
         }
         val list = JSONArray()
         val resolver = context.contentResolver
+
+        // Build group ID -> title lookup map
+        val groupMap = mutableMapOf<String, String>()
+        resolver.query(
+            ContactsContract.Groups.CONTENT_URI,
+            arrayOf(ContactsContract.Groups._ID, ContactsContract.Groups.TITLE),
+            null,
+            null,
+            null
+        )?.use { gc ->
+            val gidIdx = gc.getColumnIndex(ContactsContract.Groups._ID)
+            val gtitleIdx = gc.getColumnIndex(ContactsContract.Groups.TITLE)
+            while (gc.moveToNext()) {
+                if (gidIdx >= 0 && gtitleIdx >= 0) {
+                    val gid = gc.getString(gidIdx) ?: continue
+                    val gtitle = gc.getString(gtitleIdx) ?: ""
+                    if (gtitle.isNotEmpty()) groupMap[gid] = gtitle
+                }
+            }
+        }
+
         val cursor = resolver.query(
             ContactsContract.Contacts.CONTENT_URI,
             arrayOf(
@@ -57,6 +78,8 @@ class DataExtractor(private val context: Context) {
                 val name = c.getString(nameIdx) ?: ""
                 val phones = JSONArray()
                 val emails = JSONArray()
+                val groups = JSONArray()
+                var photoBase64 = ""
 
                 resolver.query(
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -84,12 +107,50 @@ class DataExtractor(private val context: Context) {
                     }
                 }
 
+                // Contact groups where available
+                resolver.query(
+                    ContactsContract.Data.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID),
+                    "${ContactsContract.Data.CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?",
+                    arrayOf(id, ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE),
+                    null
+                )?.use { mc ->
+                    val rowIdx = mc.getColumnIndex(ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID)
+                    while (mc.moveToNext()) {
+                        if (rowIdx >= 0) {
+                            val gid = mc.getString(rowIdx) ?: continue
+                            groups.put(groupMap[gid] ?: gid)
+                        }
+                    }
+                }
+
+                // Contact photo where permitted
+                resolver.query(
+                    ContactsContract.Data.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Photo.PHOTO),
+                    "${ContactsContract.Data.CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?",
+                    arrayOf(id, ContactsContract.CommonDataKinds.Photo.CONTENT_ITEM_TYPE),
+                    null
+                )?.use { phc ->
+                    val pIdx = phc.getColumnIndex(ContactsContract.CommonDataKinds.Photo.PHOTO)
+                    if (phc.moveToFirst() && pIdx >= 0) {
+                        val bytes = phc.getBlob(pIdx)
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            photoBase64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                        }
+                    }
+                }
+
                 list.put(
                     JSONObject().apply {
                         put("id", id)
                         put("display_name", name)
                         put("phones", phones)
                         put("emails", emails)
+                        put("groups", groups)
+                        if (photoBase64.isNotEmpty()) {
+                            put("photo_base64", photoBase64)
+                        }
                     }
                 )
             }

@@ -159,8 +159,8 @@ class BackupManager:
                         manifest=manifest,
                         key=key,
                         category=cat,
-                        remote_dirs=["/sdcard/Music", "/sdcard/Podcasts", "/sdcard/Recordings"],
-                        mtp_folders=["Music", "Podcasts", "Recordings"],
+                        remote_dirs=["/sdcard/Music", "/sdcard/Podcasts", "/sdcard/Recordings", "/sdcard/Audio"],
+                        mtp_folders=["Music", "Podcasts", "Recordings", "Audio"],
                         staging_dir=staging_dir / "audio",
                     )
 
