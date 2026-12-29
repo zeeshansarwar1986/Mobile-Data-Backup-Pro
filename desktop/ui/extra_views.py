@@ -199,74 +199,208 @@ class SecurityCenterView(QWidget):
 
 
 class SettingsView(QWidget):
-    """Application settings for storage paths, ADB Platform Tools, Companion port, and theme."""
+    """Comprehensive application settings persisted in SQLite user_settings."""
 
     def __init__(self, config: AppConfig, toggle_theme_cb, parent=None) -> None:
         super().__init__(parent)
         self.config = config
         self.toggle_theme_cb = toggle_theme_cb
 
-        layout = QVBoxLayout(self)
-        layout.setSpacing(14)
+        from desktop.core.database import DatabaseManager
+
+        self.db = DatabaseManager(self.config.db_path)
+
+        outer = QVBoxLayout(self)
+        outer.setSpacing(12)
 
         title = QLabel("Settings")
         title.setObjectName("PageTitle")
-        layout.addWidget(title)
+        outer.addWidget(title)
 
-        card = QFrame()
-        card.setObjectName("Card")
-        apply_card_shadow(card)
-        cl = QVBoxLayout(card)
-        cl.setSpacing(10)
+        from PySide6.QtWidgets import QCheckBox, QScrollArea
 
-        cl.addWidget(QLabel("Backup Vault Directory:"))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setSpacing(12)
+
+        # 1. Language & Theme
+        ui_card = QFrame()
+        ui_card.setObjectName("Card")
+        apply_card_shadow(ui_card)
+        ul = QVBoxLayout(ui_card)
+        ul_t = QLabel("Appearance & Language")
+        ul_t.setObjectName("SectionTitle")
+        ul.addWidget(ul_t)
+
+        row1 = QHBoxLayout()
+        row1.addWidget(QLabel("Language:"))
+        self.lang_combo = QComboBox()
+        self.lang_combo.addItems(["English", "Urdu (اردو)", "Arabic (العربية)", "Spanish"])
+        saved_lang = self.db.get_setting("language", "English")
+        idx = self.lang_combo.findText(saved_lang)
+        if idx >= 0:
+            self.lang_combo.setCurrentIndex(idx)
+        row1.addWidget(self.lang_combo)
+        row1.addSpacing(20)
+        row1.addWidget(QLabel("Theme:"))
+        theme_btn = QPushButton("Toggle Dark / Light Theme")
+        theme_btn.setObjectName("SecondaryBtn")
+        theme_btn.clicked.connect(self.toggle_theme_cb)
+        row1.addWidget(theme_btn)
+        row1.addStretch()
+        ul.addLayout(row1)
+        layout.addWidget(ui_card)
+
+        # 2. Backup Destination & ADB
+        path_card = QFrame()
+        path_card.setObjectName("Card")
+        apply_card_shadow(path_card)
+        pl = QVBoxLayout(path_card)
+        pl_t = QLabel("Backup Destination & Platform Tools")
+        pl_t.setObjectName("SectionTitle")
+        pl.addWidget(pl_t)
+
+        pl.addWidget(QLabel("Backup Destination Directory:"))
         v_row = QHBoxLayout()
-        self.vault_edit = QLineEdit(str(self.config.vault_root))
+        self.vault_edit = QLineEdit(self.db.get_setting("vault_root", str(self.config.vault_root)))
         v_browse = QPushButton("Browse...")
         v_browse.setObjectName("SecondaryBtn")
         v_browse.clicked.connect(lambda: self._browse_dir(self.vault_edit))
         v_row.addWidget(self.vault_edit, 1)
         v_row.addWidget(v_browse)
-        cl.addLayout(v_row)
+        pl.addLayout(v_row)
 
-        cl.addWidget(QLabel("Reports Export Directory:"))
+        pl.addWidget(QLabel("Reports Export Directory:"))
         r_row = QHBoxLayout()
-        self.reports_edit = QLineEdit(str(self.config.reports_root))
+        self.reports_edit = QLineEdit(self.db.get_setting("reports_root", str(self.config.reports_root)))
         r_browse = QPushButton("Browse...")
         r_browse.setObjectName("SecondaryBtn")
         r_browse.clicked.connect(lambda: self._browse_dir(self.reports_edit))
         r_row.addWidget(self.reports_edit, 1)
         r_row.addWidget(r_browse)
-        cl.addLayout(r_row)
+        pl.addLayout(r_row)
 
-        cl.addWidget(QLabel("ADB Executable Path:"))
+        pl.addWidget(QLabel("ADB Executable Path:"))
         self.adb_edit = QLineEdit(self.config.adb_path)
-        cl.addWidget(self.adb_edit)
+        pl.addWidget(self.adb_edit)
 
-        cl.addWidget(QLabel("Android Companion TCP Port (ADB Forward):"))
+        port_row = QHBoxLayout()
+        port_row.addWidget(QLabel("Android Companion TCP Port:"))
         self.port_spin = QSpinBox()
         self.port_spin.setRange(1024, 65535)
         self.port_spin.setValue(self.config.companion_port)
-        cl.addWidget(self.port_spin)
+        port_row.addWidget(self.port_spin)
+        port_row.addStretch()
+        pl.addLayout(port_row)
+        layout.addWidget(path_card)
 
-        btn_row = QHBoxLayout()
-        save_btn = QPushButton("Save Settings")
+        # 3. Encryption, Automation, Filters, Deduplication & Notifications
+        eng_card = QFrame()
+        eng_card.setObjectName("Card")
+        apply_card_shadow(eng_card)
+        el = QVBoxLayout(eng_card)
+        el_t = QLabel("Encryption, Automation, Filters & Notifications")
+        el_t.setObjectName("SectionTitle")
+        el.addWidget(el_t)
+
+        self.default_enc_check = QCheckBox("Enable AES-256-GCM Encryption by default (PBKDF2 310,000 iterations)")
+        self.default_enc_check.setChecked(self.db.get_setting("default_encrypted", "1") == "1")
+        self.dedup_default_check = QCheckBox("Enable SHA-256 Duplicate Detection by default")
+        self.dedup_default_check.setChecked(self.db.get_setting("default_dedup", "1") == "1")
+        self.auto_connect_check = QCheckBox("Automatic backup after authorized USB connection")
+        self.auto_connect_check.setChecked(self.db.get_setting("auto_backup_connect", "0") == "1")
+        self.notify_check = QCheckBox("Show desktop notification on backup completion / error")
+        self.notify_check.setChecked(self.db.get_setting("notifications_enabled", "1") == "1")
+
+        el.addWidget(self.default_enc_check)
+        el.addWidget(self.dedup_default_check)
+        el.addWidget(self.auto_connect_check)
+        el.addWidget(self.notify_check)
+
+        el.addWidget(QLabel("Excluded File Extensions / Filters (comma-separated):"))
+        self.filter_edit = QLineEdit(self.db.get_setting("file_filters_exclude", ".tmp, .cache, .nomedia"))
+        el.addWidget(self.filter_edit)
+        layout.addWidget(eng_card)
+
+        # 4. Database Backup, Log Management & Updates
+        maint_card = QFrame()
+        maint_card.setObjectName("Card")
+        apply_card_shadow(maint_card)
+        ml = QVBoxLayout(maint_card)
+        ml_t = QLabel("Database Backup, Log Management & Application Updates")
+        ml_t.setObjectName("SectionTitle")
+        ml.addWidget(ml_t)
+
+        m_row = QHBoxLayout()
+        self.db_backup_btn = QPushButton("Backup SQLite Database...")
+        self.db_backup_btn.setObjectName("SecondaryBtn")
+        self.db_backup_btn.clicked.connect(self._backup_database)
+
+        self.clear_logs_btn = QPushButton("Prune Old Audit Logs (>90d)")
+        self.clear_logs_btn.setObjectName("SecondaryBtn")
+        self.clear_logs_btn.clicked.connect(self._prune_logs)
+
+        self.update_btn = QPushButton("Check Application Updates")
+        self.update_btn.setObjectName("SecondaryBtn")
+        self.update_btn.clicked.connect(self._check_updates)
+
+        m_row.addWidget(self.db_backup_btn)
+        m_row.addWidget(self.clear_logs_btn)
+        m_row.addWidget(self.update_btn)
+        m_row.addStretch()
+        ml.addLayout(m_row)
+        layout.addWidget(maint_card)
+
+        save_btn = QPushButton("Save All Settings")
         save_btn.clicked.connect(self._save)
-        theme_btn = QPushButton("Toggle Dark / Light Theme")
-        theme_btn.setObjectName("SecondaryBtn")
-        theme_btn.clicked.connect(self.toggle_theme_cb)
-        btn_row.addWidget(save_btn)
-        btn_row.addWidget(theme_btn)
-        btn_row.addStretch()
-        cl.addLayout(btn_row)
-
-        layout.addWidget(card)
+        layout.addWidget(save_btn)
         layout.addStretch()
+
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
 
     def _browse_dir(self, target: QLineEdit) -> None:
         d = QFileDialog.getExistingDirectory(self, "Select Directory", target.text())
         if d:
             target.setText(d)
+
+    def _backup_database(self) -> None:
+        import sqlite3
+
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "Backup SQLite Database", "mdb_pro_backup.sqlite3", "SQLite Database (*.sqlite3 *.db)"
+        )
+        if not out_path:
+            return
+        try:
+            with sqlite3.connect(self.config.db_path) as src, sqlite3.connect(out_path) as dst:
+                src.backup(dst)
+            QMessageBox.information(self, "Database Backed Up", f"SQLite database backed up to:\n{out_path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Database Backup Failed", str(exc))
+
+    def _prune_logs(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+        with self.db.transaction() as conn:
+            cur = conn.execute("DELETE FROM audit_logs WHERE timestamp < ?", (cutoff,))
+            deleted = cur.rowcount
+        QMessageBox.information(self, "Log Management", f"Pruned {deleted} audit log(s) older than 90 days.")
+
+    def _check_updates(self) -> None:
+        apk_ready = "Ready" if self.config.companion_apk_path.exists() else "Not Built"
+        QMessageBox.information(
+            self,
+            "Application Updates",
+            f"Mobile Data Backup Pro v{self.config.app_version}\n"
+            f"Android Companion APK: {apk_ready}\n\n"
+            "Offline Privacy Mode: Automatic background network checks are disabled. "
+            "You are running the latest local build.",
+        )
 
     def _save(self) -> None:
         self.config.vault_root = Path(self.vault_edit.text().strip())
@@ -274,12 +408,17 @@ class SettingsView(QWidget):
         self.config.adb_path = self.adb_edit.text().strip() or "adb"
         self.config.companion_port = self.port_spin.value()
         self.config.ensure_dirs()
-        from desktop.core.database import DatabaseManager
 
-        db = DatabaseManager(self.config.db_path)
-        db.set_setting("vault_root", str(self.config.vault_root))
-        db.set_setting("reports_root", str(self.config.reports_root))
-        QMessageBox.information(self, "Settings Saved", "Destination folder and configuration saved.")
+        self.db.set_setting("language", self.lang_combo.currentText())
+        self.db.set_setting("vault_root", str(self.config.vault_root))
+        self.db.set_setting("reports_root", str(self.config.reports_root))
+        self.db.set_setting("default_encrypted", "1" if self.default_enc_check.isChecked() else "0")
+        self.db.set_setting("default_dedup", "1" if self.dedup_default_check.isChecked() else "0")
+        self.db.set_setting("auto_backup_connect", "1" if self.auto_connect_check.isChecked() else "0")
+        self.db.set_setting("notifications_enabled", "1" if self.notify_check.isChecked() else "0")
+        self.db.set_setting("file_filters_exclude", self.filter_edit.text().strip())
+        self.db.log_audit("SETTINGS_UPDATED", details={"language": self.lang_combo.currentText()})
+        QMessageBox.information(self, "Settings Saved", "All settings saved to SQLite.")
 
 
 class HelpView(QWidget):
