@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -35,15 +36,17 @@ class AdbEngine:
         if serial:
             cmd.extend(["-s", serial])
         cmd.extend(args)
+        kwargs: dict = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": timeout,
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-            )
+            proc = subprocess.run(cmd, **kwargs)
         except subprocess.TimeoutExpired as exc:
             raise AdbError(
                 f"USB transfer interrupted or timed out after {timeout}s ({' '.join(args[:2])})."

@@ -218,7 +218,9 @@ class BackupManager:
                     f"Companion App bridge unavailable ({exc}). Using ADB/MTP fallback where possible."
                 )
 
-        staging_dir = Path(tempfile.mkdtemp(prefix="mdbp_stage_"))
+        staging_root = self.config.vault_root / ".staging"
+        staging_root.mkdir(parents=True, exist_ok=True)
+        staging_dir = Path(tempfile.mkdtemp(prefix=f"{backup_id}_", dir=str(staging_root)))
         try:
             for idx, cat in enumerate(categories):
                 if pause_wait:

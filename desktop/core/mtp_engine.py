@@ -47,11 +47,12 @@ class MtpEngine:
         $out | ConvertTo-Json -Compress
         """
         try:
+            kw = {"capture_output": True, "text": True, "timeout": 15}
+            if sys.platform == "win32":
+                kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             proc = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
-                capture_output=True,
-                text=True,
-                timeout=15,
+                **kw,
             )
             if proc.returncode != 0 or not proc.stdout.strip():
                 return []
@@ -139,11 +140,12 @@ class MtpEngine:
         }}
         """
         try:
+            kw = {"capture_output": True, "text": True, "timeout": 180}
+            if sys.platform == "win32":
+                kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
-                capture_output=True,
-                text=True,
-                timeout=180,
+                **kw,
             )
         except Exception:
             return []

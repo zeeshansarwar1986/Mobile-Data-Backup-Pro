@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -113,14 +115,27 @@ class BackupView(QWidget):
         self.page_title.setObjectName("PageTitle")
         layout.addWidget(self.page_title)
 
-        # Device selector card
+        # Device & Destination selector card
         dev_card = QFrame()
         dev_card.setObjectName("Card")
         apply_card_shadow(dev_card)
-        dev_l = QHBoxLayout(dev_card)
+        dev_outer = QVBoxLayout(dev_card)
+        dev_l = QHBoxLayout()
         dev_l.addWidget(QLabel("Target Device:"))
         self.device_combo = QComboBox()
         dev_l.addWidget(self.device_combo, 1)
+        dev_outer.addLayout(dev_l)
+
+        dest_l = QHBoxLayout()
+        dest_l.addWidget(QLabel("Save Backup To:"))
+        self.dest_edit = QLineEdit(str(self.manager.config.vault_root))
+        self.dest_edit.setMinimumHeight(30)
+        dest_browse = QPushButton("Browse Drive / Folder...")
+        dest_browse.setObjectName("SecondaryBtn")
+        dest_browse.clicked.connect(self._browse_dest)
+        dest_l.addWidget(self.dest_edit, 1)
+        dest_l.addWidget(dest_browse)
+        dev_outer.addLayout(dest_l)
         layout.addWidget(dev_card)
 
         # Categories + Security/Engine Options
@@ -185,12 +200,14 @@ class BackupView(QWidget):
 
         sec_l.addWidget(QLabel("Vault Password:"))
         self.pass_input = QLineEdit()
+        self.pass_input.setMinimumHeight(30)
         self.pass_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.pass_input.setPlaceholderText("Enter strong encryption password...")
         sec_l.addWidget(self.pass_input)
 
         sec_l.addWidget(QLabel("Confirm Password:"))
         self.pass_confirm = QLineEdit()
+        self.pass_confirm.setMinimumHeight(30)
         self.pass_confirm.setEchoMode(QLineEdit.EchoMode.Password)
         self.pass_confirm.setPlaceholderText("Re-enter password...")
         sec_l.addWidget(self.pass_confirm)
@@ -257,7 +274,26 @@ class BackupView(QWidget):
                 f"{d.display_name} [{d.masked_serial}] ({d.connection_status})", d
             )
 
+    def _browse_dest(self) -> None:
+        d = QFileDialog.getExistingDirectory(
+            self, "Select Backup Destination Drive / Folder", self.dest_edit.text()
+        )
+        if d:
+            self.dest_edit.setText(d)
+            self._apply_destination_dir(d)
+
+    def _apply_destination_dir(self, path_str: str) -> None:
+        p = Path(path_str.strip())
+        if str(p):
+            self.manager.config.vault_root = p
+            self.manager.config.reports_root = p / "Reports"
+            self.manager.config.ensure_dirs()
+            self.manager.storage.db.set_setting("vault_root", str(p))
+
     def _on_start(self) -> None:
+        if self.dest_edit.text().strip():
+            self._apply_destination_dir(self.dest_edit.text())
+
         idx = self.device_combo.currentIndex()
         if idx < 0 or not self.devices:
             QMessageBox.warning(self, "No Device", "Connect an authorized Android device via USB first.")
