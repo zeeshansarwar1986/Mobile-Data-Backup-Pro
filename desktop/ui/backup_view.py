@@ -1,6 +1,8 @@
-"""Backup execution view with category selection, encryption, consent, and live progress."""
+"""Backup execution view with incremental/dedup options, pause/resume/cancel, and live telemetry."""
 
 from __future__ import annotations
+
+import threading
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
@@ -14,11 +16,12 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
-from desktop.core.backup_manager import BackupManager
+from desktop.core.backup_manager import BackupManager, BackupProgress
 from desktop.core.models import (
     CATEGORY_LABELS,
     BackupManifest,
@@ -28,10 +31,11 @@ from desktop.core.models import (
     VerificationResult,
 )
 from desktop.ui.consent_dialog import ConsentDialog
+from desktop.ui.theme import apply_card_shadow
 
 
 class BackupWorker(QThread):
-    progress = Signal(int, str)
+    progress = Signal(object)  # BackupProgress
     finished_ok = Signal(object, object)
     failed = Signal(str)
 
@@ -43,6 +47,8 @@ class BackupWorker(QThread):
         categories: list[str],
         password: str | None,
         auto_verify: bool,
+        incremental: bool,
+        deduplicate: bool,
     ) -> None:
         super().__init__()
         self.manager = manager
@@ -51,10 +57,25 @@ class BackupWorker(QThread):
         self.categories = categories
         self.password = password
         self.auto_verify = auto_verify
+        self.incremental = incremental
+        self.deduplicate = deduplicate
         self._cancelled = False
+        self._pause_event = threading.Event()
+        self._pause_event.set()  # Not paused initially
+
+    def pause(self) -> None:
+        self._pause_event.clear()
+
+    def resume(self) -> None:
+        self._pause_event.set()
 
     def cancel(self) -> None:
         self._cancelled = True
+        self._pause_event.set()
+
+    def _wait_if_paused(self) -> None:
+        while not self._pause_event.is_set() and not self._cancelled:
+            self._pause_event.wait(0.2)
 
     def run(self) -> None:
         try:
@@ -64,8 +85,11 @@ class BackupWorker(QThread):
                 categories=self.categories,
                 password=self.password,
                 auto_verify=self.auto_verify,
-                progress_cb=lambda pct, msg: self.progress.emit(pct, msg),
+                incremental=self.incremental,
+                deduplicate=self.deduplicate,
+                progress_cb=lambda prog: self.progress.emit(prog),
                 cancel_check=lambda: self._cancelled,
+                pause_wait=self._wait_if_paused,
             )
             self.finished_ok.emit(manifest, verification)
         except Exception as exc:
@@ -73,16 +97,17 @@ class BackupWorker(QThread):
 
 
 class BackupView(QWidget):
-    backup_completed = Signal()
+    backup_completed = Signal(str)  # emits backup_id
 
     def __init__(self, manager: BackupManager, parent=None) -> None:
         super().__init__(parent)
         self.manager = manager
         self.devices: list[DeviceInfo] = []
         self.worker: BackupWorker | None = None
+        self._is_paused = False
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         self.page_title = QLabel("Create Authorized Backup")
         self.page_title.setObjectName("PageTitle")
@@ -91,18 +116,20 @@ class BackupView(QWidget):
         # Device selector card
         dev_card = QFrame()
         dev_card.setObjectName("Card")
+        apply_card_shadow(dev_card)
         dev_l = QHBoxLayout(dev_card)
         dev_l.addWidget(QLabel("Target Device:"))
         self.device_combo = QComboBox()
         dev_l.addWidget(self.device_combo, 1)
         layout.addWidget(dev_card)
 
-        # Categories + Encryption split
+        # Categories + Security/Engine Options
         mid_row = QHBoxLayout()
         mid_row.setSpacing(12)
 
         cat_card = QFrame()
         cat_card.setObjectName("Card")
+        apply_card_shadow(cat_card)
         cat_l = QVBoxLayout(cat_card)
         cat_title = QLabel("Data Categories")
         cat_title.setObjectName("SectionTitle")
@@ -110,13 +137,16 @@ class BackupView(QWidget):
         self.cat_checks: dict[str, QCheckBox] = {}
         for cat in DataCategory:
             cb = QCheckBox(CATEGORY_LABELS[cat])
-            cb.setChecked(cat in (
-                DataCategory.DEVICE_INFO,
-                DataCategory.CONTACTS,
-                DataCategory.MEDIA_PHOTOS_VIDEOS,
-                DataCategory.DOCUMENTS_DOWNLOADS,
-                DataCategory.INSTALLED_APPS,
-            ))
+            cb.setChecked(
+                cat
+                in (
+                    DataCategory.DEVICE_INFO,
+                    DataCategory.CONTACTS,
+                    DataCategory.MEDIA_PHOTOS_VIDEOS,
+                    DataCategory.DOCUMENTS_DOWNLOADS,
+                    DataCategory.INSTALLED_APPS,
+                )
+            )
             self.cat_checks[cat.value] = cb
             cat_l.addWidget(cb)
         cat_l.addStretch()
@@ -124,10 +154,30 @@ class BackupView(QWidget):
 
         sec_card = QFrame()
         sec_card.setObjectName("Card")
+        apply_card_shadow(sec_card)
         sec_l = QVBoxLayout(sec_card)
-        sec_title = QLabel("Vault Security & Verification")
+        sec_title = QLabel("Engine, Encryption & Automation")
         sec_title.setObjectName("SectionTitle")
         sec_l.addWidget(sec_title)
+
+        self.incremental_check = QCheckBox("Incremental Backup (skip unchanged files)")
+        self.incremental_check.setChecked(True)
+        self.dedup_check = QCheckBox("Duplicate Detection (SHA-256 deduplication)")
+        self.dedup_check.setChecked(True)
+        self.auto_connect_check = QCheckBox("Auto-backup when authorized device connects")
+        self.scheduled_check = QCheckBox("Enable Scheduled Backup (hours):")
+        sched_row = QHBoxLayout()
+        sched_row.addWidget(self.scheduled_check)
+        self.sched_hours = QSpinBox()
+        self.sched_hours.setRange(1, 168)
+        self.sched_hours.setValue(24)
+        sched_row.addWidget(self.sched_hours)
+        sched_row.addStretch()
+
+        sec_l.addWidget(self.incremental_check)
+        sec_l.addWidget(self.dedup_check)
+        sec_l.addWidget(self.auto_connect_check)
+        sec_l.addLayout(sched_row)
 
         self.encrypt_check = QCheckBox("Encrypt Backup Vault (AES-256-GCM)")
         self.encrypt_check.setChecked(True)
@@ -145,7 +195,7 @@ class BackupView(QWidget):
         self.pass_confirm.setPlaceholderText("Re-enter password...")
         sec_l.addWidget(self.pass_confirm)
 
-        self.auto_verify_check = QCheckBox("Run SHA-256 & AES-GCM verification after backup")
+        self.auto_verify_check = QCheckBox("Verify SHA-256 & AES-GCM integrity after backup")
         self.auto_verify_check.setChecked(True)
         sec_l.addWidget(self.auto_verify_check)
         sec_l.addStretch()
@@ -154,16 +204,25 @@ class BackupView(QWidget):
         mid_row.addWidget(sec_card, 1)
         layout.addLayout(mid_row)
 
-        # Action bar + progress
+        # Action bar
         act_row = QHBoxLayout()
         self.start_btn = QPushButton("Authorize & Start Backup")
+        self.pause_btn = QPushButton("Pause")
+        self.pause_btn.setObjectName("SecondaryBtn")
+        self.pause_btn.setEnabled(False)
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setObjectName("DangerBtn")
         self.cancel_btn.setEnabled(False)
         act_row.addWidget(self.start_btn)
+        act_row.addWidget(self.pause_btn)
         act_row.addWidget(self.cancel_btn)
         act_row.addStretch()
         layout.addLayout(act_row)
+
+        # Real-time Telemetry + Progress
+        self.telemetry_lbl = QLabel("Ready • Speed: -- MB/s | ETA: -- | Files: 0/0")
+        self.telemetry_lbl.setObjectName("MutedLabel")
+        layout.addWidget(self.telemetry_lbl)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setValue(0)
@@ -175,6 +234,7 @@ class BackupView(QWidget):
         layout.addWidget(self.log_box, 1)
 
         self.start_btn.clicked.connect(self._on_start)
+        self.pause_btn.clicked.connect(self._on_pause_resume)
         self.cancel_btn.clicked.connect(self._on_cancel)
 
     def apply_preset(self, title: str, categories: list[str] | None) -> None:
@@ -194,7 +254,7 @@ class BackupView(QWidget):
         self.device_combo.clear()
         for d in devices:
             self.device_combo.addItem(
-                f"{d.display_name} [{d.serial}] (ADB: {d.adb_state})", d
+                f"{d.display_name} [{d.masked_serial}] ({d.connection_status})", d
             )
 
     def _on_start(self) -> None:
@@ -228,7 +288,10 @@ class BackupView(QWidget):
 
         self.log_box.clear()
         self.progress_bar.setValue(0)
+        self._is_paused = False
+        self.pause_btn.setText("Pause")
         self.start_btn.setEnabled(False)
+        self.pause_btn.setEnabled(True)
         self.cancel_btn.setEnabled(True)
 
         self.worker = BackupWorker(
@@ -238,23 +301,47 @@ class BackupView(QWidget):
             categories=selected,
             password=password,
             auto_verify=self.auto_verify_check.isChecked(),
+            incremental=self.incremental_check.isChecked(),
+            deduplicate=self.dedup_check.isChecked(),
         )
         self.worker.progress.connect(self._on_progress)
         self.worker.finished_ok.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
         self.worker.start()
 
+    def _on_pause_resume(self) -> None:
+        if not self.worker:
+            return
+        if not self._is_paused:
+            self.worker.pause()
+            self._is_paused = True
+            self.pause_btn.setText("Resume")
+            self.log_box.appendPlainText("[PAUSE] Backup paused by user.")
+        else:
+            self.worker.resume()
+            self._is_paused = False
+            self.pause_btn.setText("Pause")
+            self.log_box.appendPlainText("[RESUME] Backup resumed.")
+
     def _on_cancel(self) -> None:
         if self.worker:
             self.worker.cancel()
             self.log_box.appendPlainText("[!] Cancellation requested...")
 
-    def _on_progress(self, pct: int, msg: str) -> None:
-        self.progress_bar.setValue(pct)
-        self.log_box.appendPlainText(f"[{pct}%] {msg}")
+    def _on_progress(self, prog: BackupProgress) -> None:
+        self.progress_bar.setValue(prog.percent)
+        speed_mb = prog.speed_bps / (1024 * 1024)
+        eta_str = f"{int(prog.eta_seconds)}s" if prog.eta_seconds > 0 else "--"
+        self.telemetry_lbl.setText(
+            f"Speed: {speed_mb:.2f} MB/s | ETA: {eta_str} | "
+            f"Files: {prog.file_index}/{prog.total_files} | "
+            f"Skipped (Inc/Dup): {prog.incremental_skipped}/{prog.duplicates_skipped}"
+        )
+        self.log_box.appendPlainText(f"[{prog.percent}%] {prog.message}")
 
     def _on_finished(self, manifest: BackupManifest, verification: VerificationResult | None) -> None:
         self.start_btn.setEnabled(True)
+        self.pause_btn.setEnabled(False)
         self.cancel_btn.setEnabled(False)
         self.log_box.appendPlainText(
             f"\n=== Backup Complete: {manifest.backup_id} ({manifest.status}) ==="
@@ -264,10 +351,11 @@ class BackupView(QWidget):
             self.log_box.appendPlainText(f"[WARN] {w}")
         if verification:
             self.log_box.appendPlainText(f"[VERIFY] {verification.summary}")
-        self.backup_completed.emit()
+        self.backup_completed.emit(manifest.backup_id)
 
     def _on_failed(self, err: str) -> None:
         self.start_btn.setEnabled(True)
+        self.pause_btn.setEnabled(False)
         self.cancel_btn.setEnabled(False)
         self.log_box.appendPlainText(f"[ERROR] {err}")
         QMessageBox.critical(self, "Backup Failed", err)

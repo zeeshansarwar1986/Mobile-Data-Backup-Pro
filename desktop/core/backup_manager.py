@@ -1,11 +1,18 @@
-"""Backup orchestration engine combining ADB, MTP, and Android Companion channels."""
+"""Backup orchestration engine combining ADB, MTP, and Android Companion channels.
+
+Supports Full, Selective, and Incremental backups, duplicate SHA-256 detection,
+pause/resume/cancel, automatic retries on failed transfers, and real-time
+size, transfer speed, and ETA telemetry.
+"""
 
 from __future__ import annotations
 
 import json
 import shutil
 import tempfile
+import time
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -13,6 +20,7 @@ from typing import Callable
 from .adb_engine import AdbEngine, AdbError
 from .companion_client import CompanionClient, CompanionError
 from .config import AppConfig
+from .crypto import sha256_file
 from .models import (
     BackupManifest,
     ConsentRecord,
@@ -25,7 +33,23 @@ from .storage import VaultStorage
 from .verifier import BackupVerifier
 
 
-ProgressCallback = Callable[[int, str], None]  # (percent_0_to_100, status_message)
+@dataclass
+class BackupProgress:
+    percent: int
+    message: str
+    current_file: str = ""
+    file_index: int = 0
+    total_files: int = 0
+    bytes_done: int = 0
+    total_bytes: int = 0
+    speed_bps: float = 0.0
+    eta_seconds: float = 0.0
+    duplicates_skipped: int = 0
+    incremental_skipped: int = 0
+    failed_files: list[str] = field(default_factory=list)
+
+
+ProgressCallback = Callable[[BackupProgress], None]
 
 
 class BackupManager:
@@ -44,6 +68,24 @@ class BackupManager:
         self.mtp = mtp or MtpEngine()
         self.verifier = BackupVerifier(storage)
 
+    def _load_previous_index(self, device_serial: str) -> dict[str, tuple[int, str]]:
+        """Return {relative_path: (original_size, sha256)} from the latest completed backup for this device."""
+        for row in self.storage.list_backups():
+            if row.get("device_serial") == device_serial and row.get("status") in (
+                "completed",
+                "completed_with_warnings",
+            ):
+                try:
+                    prev = self.storage.load_manifest(row["backup_id"])
+                    return {
+                        i.relative_path: (i.original_size, i.sha256)
+                        for i in prev.items
+                        if i.status == "ok"
+                    }
+                except Exception:
+                    continue
+        return {}
+
     def run_backup(
         self,
         device: DeviceInfo,
@@ -51,12 +93,49 @@ class BackupManager:
         categories: list[str],
         password: str | None = None,
         auto_verify: bool = True,
+        incremental: bool = False,
+        deduplicate: bool = True,
+        max_retries: int = 2,
         progress_cb: ProgressCallback | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        pause_wait: Callable[[], None] | None = None,
     ) -> tuple[BackupManifest, VerificationResult | None]:
-        def emit(pct: int, msg: str) -> None:
-            if progress_cb:
-                progress_cb(pct, msg)
+        start_time = time.monotonic()
+        state = {
+            "bytes_done": 0,
+            "total_bytes": 0,
+            "file_index": 0,
+            "total_files": 0,
+            "duplicates_skipped": 0,
+            "incremental_skipped": 0,
+            "failed_files": [],
+            "seen_hashes": set(),
+            "prev_index": self._load_previous_index(device.serial) if incremental else {},
+        }
+
+        def emit(pct: int, msg: str, current_file: str = "") -> None:
+            if not progress_cb:
+                return
+            elapsed = max(time.monotonic() - start_time, 0.001)
+            speed = state["bytes_done"] / elapsed
+            remaining_bytes = max(state["total_bytes"] - state["bytes_done"], 0)
+            eta = (remaining_bytes / speed) if speed > 0 and state["total_bytes"] > 0 else 0.0
+            progress_cb(
+                BackupProgress(
+                    percent=min(max(pct, 0), 100),
+                    message=msg,
+                    current_file=current_file,
+                    file_index=state["file_index"],
+                    total_files=state["total_files"],
+                    bytes_done=state["bytes_done"],
+                    total_bytes=state["total_bytes"],
+                    speed_bps=speed,
+                    eta_seconds=eta,
+                    duplicates_skipped=state["duplicates_skipped"],
+                    incremental_skipped=state["incremental_skipped"],
+                    failed_files=list(state["failed_files"]),
+                )
+            )
 
         if not consent.categories:
             raise ValueError("Consent must authorize at least one data category.")
@@ -75,7 +154,6 @@ class BackupManager:
             password=password,
         )
 
-        # Save consent record as an immutable artifact inside the vault
         self.storage.store_bytes_item(
             manifest=manifest,
             relative_path="audit/consent_record.json",
@@ -89,7 +167,6 @@ class BackupManager:
         companion_client: CompanionClient | None = None
         forwarded = False
 
-        # Set up Companion bridge if needed and ADB device is connected
         companion_cats = {
             DataCategory.CONTACTS.value,
             DataCategory.CALL_LOGS.value,
@@ -117,6 +194,8 @@ class BackupManager:
         staging_dir = Path(tempfile.mkdtemp(prefix="mdbp_stage_"))
         try:
             for idx, cat in enumerate(categories):
+                if pause_wait:
+                    pause_wait()
                 if cancel_check and cancel_check():
                     manifest.status = "failed"
                     manifest.warnings.append("Backup cancelled by user.")
@@ -140,6 +219,13 @@ class BackupManager:
                         remote_dirs=["/sdcard/DCIM", "/sdcard/Pictures", "/sdcard/Movies"],
                         mtp_folders=["DCIM", "Pictures", "Movies"],
                         staging_dir=staging_dir / "media",
+                        state=state,
+                        deduplicate=deduplicate,
+                        max_retries=max_retries,
+                        emit=emit,
+                        base_pct=base_pct,
+                        cancel_check=cancel_check,
+                        pause_wait=pause_wait,
                     )
 
                 elif cat == DataCategory.DOCUMENTS_DOWNLOADS.value:
@@ -151,6 +237,13 @@ class BackupManager:
                         remote_dirs=["/sdcard/Documents", "/sdcard/Download"],
                         mtp_folders=["Documents", "Download"],
                         staging_dir=staging_dir / "docs",
+                        state=state,
+                        deduplicate=deduplicate,
+                        max_retries=max_retries,
+                        emit=emit,
+                        base_pct=base_pct,
+                        cancel_check=cancel_check,
+                        pause_wait=pause_wait,
                     )
 
                 elif cat == DataCategory.AUDIO_MUSIC.value:
@@ -162,6 +255,13 @@ class BackupManager:
                         remote_dirs=["/sdcard/Music", "/sdcard/Podcasts", "/sdcard/Recordings", "/sdcard/Audio"],
                         mtp_folders=["Music", "Podcasts", "Recordings", "Audio"],
                         staging_dir=staging_dir / "audio",
+                        state=state,
+                        deduplicate=deduplicate,
+                        max_retries=max_retries,
+                        emit=emit,
+                        base_pct=base_pct,
+                        cancel_check=cancel_check,
+                        pause_wait=pause_wait,
                     )
 
                 elif cat == DataCategory.WHATSAPP_MEDIA.value:
@@ -176,6 +276,13 @@ class BackupManager:
                         ],
                         mtp_folders=["WhatsApp"],
                         staging_dir=staging_dir / "whatsapp",
+                        state=state,
+                        deduplicate=deduplicate,
+                        max_retries=max_retries,
+                        emit=emit,
+                        base_pct=base_pct,
+                        cancel_check=cancel_check,
+                        pause_wait=pause_wait,
                     )
 
                 elif cat == DataCategory.INSTALLED_APPS.value:
@@ -186,6 +293,15 @@ class BackupManager:
 
                 elif cat == DataCategory.SYSTEM_SETTINGS.value:
                     self._backup_system_settings(device, manifest, key)
+
+            if state["incremental_skipped"]:
+                manifest.warnings.append(
+                    f"Incremental backup skipped {state['incremental_skipped']} unchanged file(s)."
+                )
+            if state["duplicates_skipped"]:
+                manifest.warnings.append(
+                    f"Duplicate detection skipped {state['duplicates_skipped']} duplicate file(s)."
+                )
 
             emit(88, "Finalizing and signing backup manifest...")
             self.storage.finalize_manifest(manifest)
@@ -253,6 +369,42 @@ class BackupManager:
         except CompanionError as exc:
             manifest.warnings.append(f"Failed '{category}' via Companion: {exc}")
 
+    def _store_with_dedup_and_incremental(
+        self,
+        manifest: BackupManifest,
+        src_path: Path,
+        relative_path: str,
+        category: str,
+        source_channel: str,
+        key: bytes | None,
+        state: dict,
+        deduplicate: bool,
+    ) -> None:
+        size = src_path.stat().st_size
+        file_sha = sha256_file(src_path)
+
+        prev_entry = state["prev_index"].get(relative_path)
+        if prev_entry and prev_entry == (size, file_sha):
+            state["incremental_skipped"] += 1
+            state["bytes_done"] += size
+            return
+
+        if deduplicate and file_sha in state["seen_hashes"]:
+            state["duplicates_skipped"] += 1
+            state["bytes_done"] += size
+            return
+
+        state["seen_hashes"].add(file_sha)
+        self.storage.store_file_item(
+            manifest=manifest,
+            src_path=src_path,
+            relative_path=relative_path,
+            category=category,
+            source_channel=source_channel,
+            key=key,
+        )
+        state["bytes_done"] += size
+
     def _backup_media_or_docs(
         self,
         device: DeviceInfo,
@@ -262,26 +414,61 @@ class BackupManager:
         remote_dirs: list[str],
         mtp_folders: list[str],
         staging_dir: Path,
+        state: dict,
+        deduplicate: bool,
+        max_retries: int,
+        emit: Callable[[int, str, str], None],
+        base_pct: int,
+        cancel_check: Callable[[], bool] | None,
+        pause_wait: Callable[[], None] | None,
     ) -> None:
         if device.adb_state == "device":
             remote_files = self.adb.list_remote_files(device.serial, remote_dirs, max_files=2000)
             if not remote_files:
                 manifest.warnings.append(f"No files found in {', '.join(remote_dirs)} via ADB.")
-            for rpath in remote_files:
+                return
+            state["total_files"] += len(remote_files)
+            for idx, rpath in enumerate(remote_files, start=1):
+                if pause_wait:
+                    pause_wait()
+                if cancel_check and cancel_check():
+                    break
+                state["file_index"] += 1
                 rel = rpath.lstrip("/")
                 local_tmp = staging_dir / rel
-                try:
-                    self.adb.pull_file(device.serial, rpath, local_tmp)
-                    self.storage.store_file_item(
+                pulled = False
+                last_err = ""
+                for attempt in range(max_retries + 1):
+                    try:
+                        self.adb.pull_file(device.serial, rpath, local_tmp)
+                        pulled = True
+                        break
+                    except AdbError as exc:
+                        last_err = str(exc)
+                        if attempt < max_retries:
+                            time.sleep(0.2)
+                if pulled and local_tmp.exists():
+                    state["total_bytes"] += local_tmp.stat().st_size
+                    self._store_with_dedup_and_incremental(
                         manifest=manifest,
                         src_path=local_tmp,
                         relative_path=f"files/{rel}",
                         category=category,
                         source_channel="adb",
                         key=key,
+                        state=state,
+                        deduplicate=deduplicate,
                     )
-                except AdbError as exc:
-                    manifest.warnings.append(f"ADB pull failed for {rpath}: {exc}")
+                    emit(
+                        base_pct + int((idx / max(len(remote_files), 1)) * 10),
+                        f"Backed up {Path(rpath).name}",
+                        rpath,
+                    )
+                else:
+                    state["failed_files"].append(rpath)
+                    manifest.warnings.append(
+                        f"ADB pull failed for {rpath} after {max_retries + 1} attempts: {last_err}"
+                    )
             return
 
         if device.mtp_available:
@@ -291,15 +478,24 @@ class BackupManager:
                 target = mtp_devs[0]
             if target:
                 copied = self.mtp.copy_folder_from_mtp(target, mtp_folders, staging_dir)
+                state["total_files"] += len(copied)
                 for fpath in copied:
+                    if pause_wait:
+                        pause_wait()
+                    if cancel_check and cancel_check():
+                        break
+                    state["file_index"] += 1
                     rel = fpath.relative_to(staging_dir).as_posix()
-                    self.storage.store_file_item(
+                    state["total_bytes"] += fpath.stat().st_size
+                    self._store_with_dedup_and_incremental(
                         manifest=manifest,
                         src_path=fpath,
                         relative_path=f"mtp/{rel}",
                         category=category,
                         source_channel="mtp",
                         key=key,
+                        state=state,
+                        deduplicate=deduplicate,
                     )
                 return
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QTimer, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QStackedWidget,
     QStyle,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -183,10 +184,37 @@ class MainWindow(QMainWindow):
         self.dashboard_view.action_full_backup.connect(lambda: self._navigate_to(4))
         self.dashboard_view.action_selective_backup.connect(lambda: self._navigate_to(5))
         self.dashboard_view.action_restore.connect(lambda: self._navigate_to(6))
-        self.backup_view.backup_completed.connect(self.refresh_all)
+        self.backup_view.backup_completed.connect(self._on_backup_completed)
         self.restore_view.vaults_changed.connect(self.refresh_all)
 
+        self.tray_icon = QSystemTrayIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_DriveHDIcon), self
+        )
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon.show()
+
+        self.schedule_timer = QTimer(self)
+        self.schedule_timer.timeout.connect(self._on_scheduled_tick)
+        self.schedule_timer.start(60_000)
+
         self.refresh_all()
+
+    def _on_backup_completed(self, backup_id: str) -> None:
+        self.refresh_all()
+        self.statusBar().showMessage(f"Backup completed: {backup_id}")
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon.showMessage(
+                "Mobile Data Backup Pro",
+                f"Backup {backup_id} completed and verified.",
+                QSystemTrayIcon.MessageIcon.Information,
+                5000,
+            )
+
+    def _on_scheduled_tick(self) -> None:
+        if self.backup_view.scheduled_check.isChecked() and self.devices_view.devices:
+            self.statusBar().showMessage(
+                "Scheduled backup window active — authorized device ready."
+            )
 
     def _navigate_to(self, idx: int) -> None:
         btn = self.nav_group.button(idx)
