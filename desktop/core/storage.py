@@ -1,0 +1,391 @@
+"""Secure Backup Vault storage and SQLite metadata index."""
+
+from __future__ import annotations
+
+import base64
+import json
+import shutil
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from .config import AppConfig
+from .crypto import (
+    CryptoError,
+    DEFAULT_KDF_ITERATIONS,
+    create_key_check_token,
+    decrypt_file,
+    derive_key,
+    encrypt_file,
+    generate_salt,
+    sha256_bytes,
+    sha256_file,
+    verify_key_check_token,
+)
+from .models import BackupItem, BackupManifest, ConsentRecord, DeviceInfo, utc_now_iso
+
+
+class VaultStorage:
+    """Manages backup vaults on disk and their SQLite catalog."""
+
+    def __init__(self, config: AppConfig) -> None:
+        self.config = config
+        self.config.ensure_dirs()
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.config.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS devices (
+                    serial TEXT PRIMARY KEY,
+                    model TEXT,
+                    manufacturer TEXT,
+                    android_version TEXT,
+                    sdk_int INTEGER,
+                    last_seen TEXT,
+                    metadata_json TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS backups (
+                    backup_id TEXT PRIMARY KEY,
+                    device_serial TEXT NOT NULL,
+                    device_name TEXT,
+                    created_at TEXT NOT NULL,
+                    completed_at TEXT,
+                    encrypted INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    total_items INTEGER DEFAULT 0,
+                    total_original_bytes INTEGER DEFAULT 0,
+                    total_stored_bytes INTEGER DEFAULT 0,
+                    vault_path TEXT NOT NULL,
+                    manifest_sha256 TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS consent_logs (
+                    consent_id TEXT PRIMARY KEY,
+                    backup_id TEXT,
+                    device_serial TEXT NOT NULL,
+                    operator_name TEXT NOT NULL,
+                    categories_json TEXT NOT NULL,
+                    encrypted_storage INTEGER NOT NULL,
+                    companion_confirmed INTEGER NOT NULL,
+                    timestamp TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS verification_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    backup_id TEXT NOT NULL,
+                    verified_at TEXT NOT NULL,
+                    passed INTEGER NOT NULL,
+                    verified_items INTEGER NOT NULL,
+                    total_items INTEGER NOT NULL,
+                    summary TEXT
+                );
+                """
+            )
+
+    def upsert_device(self, device: DeviceInfo) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO devices (serial, model, manufacturer, android_version, sdk_int, last_seen, metadata_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(serial) DO UPDATE SET
+                    model = excluded.model,
+                    manufacturer = excluded.manufacturer,
+                    android_version = excluded.android_version,
+                    sdk_int = excluded.sdk_int,
+                    last_seen = excluded.last_seen,
+                    metadata_json = excluded.metadata_json
+                """,
+                (
+                    device.serial,
+                    device.model,
+                    device.manufacturer,
+                    device.android_version,
+                    device.sdk_int,
+                    device.last_seen,
+                    json.dumps(device.to_dict()),
+                ),
+            )
+
+    def list_known_devices(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM devices ORDER BY last_seen DESC").fetchall()
+            return [dict(r) for r in rows]
+
+    def get_vault_dir(self, backup_id: str) -> Path:
+        return self.config.vault_root / backup_id
+
+    def create_backup_session(
+        self,
+        backup_id: str,
+        device: DeviceInfo,
+        consent: ConsentRecord,
+        categories: list[str],
+        password: str | None = None,
+    ) -> tuple[BackupManifest, bytes | None]:
+        vault_dir = self.get_vault_dir(backup_id)
+        (vault_dir / "payload").mkdir(parents=True, exist_ok=True)
+
+        encrypted = bool(password)
+        salt_b64 = ""
+        key_check_token = ""
+        key: bytes | None = None
+
+        if encrypted:
+            salt = generate_salt(32)
+            key = derive_key(password, salt, DEFAULT_KDF_ITERATIONS)
+            salt_b64 = base64.b64encode(salt).decode("ascii")
+            key_check_token = create_key_check_token(key)
+
+        manifest = BackupManifest(
+            backup_id=backup_id,
+            device=device.to_dict(),
+            consent=consent.to_dict(),
+            created_at=utc_now_iso(),
+            encrypted=encrypted,
+            kdf_iterations=DEFAULT_KDF_ITERATIONS,
+            salt_b64=salt_b64,
+            key_check_token_b64=key_check_token,
+            categories=categories,
+            status="in_progress",
+        )
+
+        self.upsert_device(device)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO consent_logs (
+                    consent_id, backup_id, device_serial, operator_name,
+                    categories_json, encrypted_storage, companion_confirmed, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    consent.consent_id,
+                    backup_id,
+                    consent.device_serial,
+                    consent.operator_name,
+                    json.dumps(consent.categories),
+                    1 if consent.encrypted_storage else 0,
+                    1 if consent.companion_confirmed else 0,
+                    consent.timestamp,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO backups (
+                    backup_id, device_serial, device_name, created_at, encrypted, status, vault_path
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    backup_id,
+                    device.serial,
+                    device.display_name,
+                    manifest.created_at,
+                    1 if encrypted else 0,
+                    "in_progress",
+                    str(vault_dir),
+                ),
+            )
+
+        return manifest, key
+
+    def store_bytes_item(
+        self,
+        manifest: BackupManifest,
+        relative_path: str,
+        category: str,
+        source_channel: str,
+        data: bytes,
+        key: bytes | None,
+    ) -> BackupItem:
+        vault_dir = self.get_vault_dir(manifest.backup_id)
+        temp_file = vault_dir / "payload" / f".tmp_{Path(relative_path).name}"
+        temp_file.parent.mkdir(parents=True, exist_ok=True)
+        temp_file.write_bytes(data)
+        try:
+            item = self.store_file_item(
+                manifest=manifest,
+                src_path=temp_file,
+                relative_path=relative_path,
+                category=category,
+                source_channel=source_channel,
+                key=key,
+            )
+        finally:
+            if temp_file.exists():
+                temp_file.unlink()
+        return item
+
+    def store_file_item(
+        self,
+        manifest: BackupManifest,
+        src_path: Path,
+        relative_path: str,
+        category: str,
+        source_channel: str,
+        key: bytes | None,
+    ) -> BackupItem:
+        vault_dir = self.get_vault_dir(manifest.backup_id)
+        clean_rel = relative_path.lstrip("/\\").replace("\\", "/")
+        original_size = src_path.stat().st_size
+
+        if manifest.encrypted:
+            if key is None:
+                raise CryptoError("Encryption key is required for encrypted vault.")
+            dst = vault_dir / "payload" / f"{clean_rel}.enc"
+            aad = clean_rel.encode("utf-8")
+            plain_sha, stored_size, nonce_b64 = encrypt_file(src_path, dst, key, aad=aad)
+            item = BackupItem(
+                relative_path=clean_rel,
+                category=category,
+                source_channel=source_channel,
+                original_size=original_size,
+                stored_size=stored_size,
+                sha256=plain_sha,
+                encrypted=True,
+                nonce_b64=nonce_b64,
+                salt_b64=manifest.salt_b64,
+                status="ok",
+            )
+        else:
+            dst = vault_dir / "payload" / clean_rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_path, dst)
+            plain_sha = sha256_file(dst)
+            stored_size = dst.stat().st_size
+            item = BackupItem(
+                relative_path=clean_rel,
+                category=category,
+                source_channel=source_channel,
+                original_size=original_size,
+                stored_size=stored_size,
+                sha256=plain_sha,
+                encrypted=False,
+                status="ok",
+            )
+
+        manifest.items.append(item)
+        manifest.total_original_bytes += original_size
+        manifest.total_stored_bytes += item.stored_size
+        return item
+
+    def finalize_manifest(self, manifest: BackupManifest) -> Path:
+        manifest.completed_at = utc_now_iso()
+        if manifest.status == "in_progress":
+            manifest.status = (
+                "completed_with_warnings" if manifest.warnings else "completed"
+            )
+
+        vault_dir = self.get_vault_dir(manifest.backup_id)
+        manifest_dict = manifest.to_dict()
+        manifest_dict["manifest_sha256"] = ""
+        canonical = json.dumps(manifest_dict, sort_keys=True, indent=2).encode("utf-8")
+        manifest.manifest_sha256 = sha256_bytes(canonical)
+        manifest_dict["manifest_sha256"] = manifest.manifest_sha256
+
+        manifest_path = vault_dir / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest_dict, indent=2), encoding="utf-8")
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE backups SET
+                    completed_at = ?,
+                    status = ?,
+                    total_items = ?,
+                    total_original_bytes = ?,
+                    total_stored_bytes = ?,
+                    manifest_sha256 = ?
+                WHERE backup_id = ?
+                """,
+                (
+                    manifest.completed_at,
+                    manifest.status,
+                    len(manifest.items),
+                    manifest.total_original_bytes,
+                    manifest.total_stored_bytes,
+                    manifest.manifest_sha256,
+                    manifest.backup_id,
+                ),
+            )
+        return manifest_path
+
+    def load_manifest(self, backup_id: str) -> BackupManifest:
+        manifest_path = self.get_vault_dir(backup_id) / "manifest.json"
+        if not manifest_path.exists():
+            raise FileNotFoundError(f"Manifest not found for backup {backup_id}")
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        items = [BackupItem(**i) for i in raw.get("items", [])]
+        raw["items"] = items
+        return BackupManifest(**raw)
+
+    def unlock_key(self, manifest: BackupManifest, password: str | None) -> bytes | None:
+        if not manifest.encrypted:
+            return None
+        if not password:
+            raise CryptoError("Password is required to unlock this encrypted backup.")
+        salt = base64.b64decode(manifest.salt_b64.encode("ascii"))
+        key = derive_key(password, salt, manifest.kdf_iterations)
+        if not verify_key_check_token(key, manifest.key_check_token_b64):
+            raise CryptoError("Incorrect backup password.")
+        return key
+
+    def extract_item_to_path(
+        self,
+        manifest: BackupManifest,
+        item: BackupItem,
+        dst_path: Path,
+        key: bytes | None,
+    ) -> str:
+        vault_dir = self.get_vault_dir(manifest.backup_id)
+        if item.encrypted:
+            if key is None:
+                raise CryptoError("Encryption key required to decrypt item.")
+            src = vault_dir / "payload" / f"{item.relative_path}.enc"
+            aad = item.relative_path.encode("utf-8")
+            return decrypt_file(src, dst_path, key, item.nonce_b64, aad=aad)
+        else:
+            src = vault_dir / "payload" / item.relative_path
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst_path)
+            return sha256_file(dst_path)
+
+    def list_backups(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM backups ORDER BY created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def record_verification(
+        self,
+        backup_id: str,
+        passed: bool,
+        verified_items: int,
+        total_items: int,
+        summary: str,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO verification_logs (backup_id, verified_at, passed, verified_items, total_items, summary)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (backup_id, utc_now_iso(), 1 if passed else 0, verified_items, total_items, summary),
+            )
+
+    def delete_backup(self, backup_id: str) -> None:
+        vault_dir = self.get_vault_dir(backup_id)
+        if vault_dir.exists():
+            shutil.rmtree(vault_dir)
+        with self._connect() as conn:
+            conn.execute("DELETE FROM backups WHERE backup_id = ?", (backup_id,))
+            conn.execute("DELETE FROM verification_logs WHERE backup_id = ?", (backup_id,))

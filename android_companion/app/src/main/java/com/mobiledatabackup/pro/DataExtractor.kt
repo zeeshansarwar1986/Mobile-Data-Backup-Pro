@@ -1,0 +1,235 @@
+package com.mobiledatabackup.pro
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.CalendarContract
+import android.provider.CallLog
+import android.provider.ContactsContract
+import android.provider.Telephony
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+
+class DataExtractor(private val context: Context) {
+
+    private fun hasPermission(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun extractDeviceInfo(): JSONObject {
+        return JSONObject().apply {
+            put("manufacturer", Build.MANUFACTURER)
+            put("model", Build.MODEL)
+            put("brand", Build.BRAND)
+            put("device", Build.DEVICE)
+            put("android_release", Build.VERSION.RELEASE)
+            put("sdk_int", Build.VERSION.SDK_INT)
+            put("security_patch", if (Build.VERSION.SDK_INT >= 23) Build.VERSION.SECURITY_PATCH else "")
+        }
+    }
+
+    fun extractContacts(): JSONArray {
+        if (!hasPermission(Manifest.permission.READ_CONTACTS)) {
+            throw SecurityException("READ_CONTACTS permission not granted on device.")
+        }
+        val list = JSONArray()
+        val resolver = context.contentResolver
+        val cursor = resolver.query(
+            ContactsContract.Contacts.CONTENT_URI,
+            arrayOf(
+                ContactsContract.Contacts._ID,
+                ContactsContract.Contacts.DISPLAY_NAME_PRIMARY
+            ),
+            null,
+            null,
+            ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " ASC"
+        ) ?: return list
+
+        cursor.use { c ->
+            val idIdx = c.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
+            val nameIdx = c.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+            while (c.moveToNext()) {
+                val id = c.getString(idIdx)
+                val name = c.getString(nameIdx) ?: ""
+                val phones = JSONArray()
+                val emails = JSONArray()
+
+                resolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(id),
+                    null
+                )?.use { pc ->
+                    val numIdx = pc.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    while (pc.moveToNext()) {
+                        phones.put(pc.getString(numIdx) ?: "")
+                    }
+                }
+
+                resolver.query(
+                    ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
+                    "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?",
+                    arrayOf(id),
+                    null
+                )?.use { ec ->
+                    val addrIdx = ec.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Email.ADDRESS)
+                    while (ec.moveToNext()) {
+                        emails.put(ec.getString(addrIdx) ?: "")
+                    }
+                }
+
+                list.put(
+                    JSONObject().apply {
+                        put("id", id)
+                        put("display_name", name)
+                        put("phones", phones)
+                        put("emails", emails)
+                    }
+                )
+            }
+        }
+        return list
+    }
+
+    fun extractCallLogs(): JSONArray {
+        if (!hasPermission(Manifest.permission.READ_CALL_LOG)) {
+            throw SecurityException("READ_CALL_LOG permission not granted on device.")
+        }
+        val list = JSONArray()
+        val cursor = context.contentResolver.query(
+            CallLog.Calls.CONTENT_URI,
+            arrayOf(
+                CallLog.Calls.NUMBER,
+                CallLog.Calls.CACHED_NAME,
+                CallLog.Calls.TYPE,
+                CallLog.Calls.DATE,
+                CallLog.Calls.DURATION
+            ),
+            null,
+            null,
+            CallLog.Calls.DATE + " DESC"
+        ) ?: return list
+
+        cursor.use { c ->
+            val numIdx = c.getColumnIndexOrThrow(CallLog.Calls.NUMBER)
+            val nameIdx = c.getColumnIndexOrThrow(CallLog.Calls.CACHED_NAME)
+            val typeIdx = c.getColumnIndexOrThrow(CallLog.Calls.TYPE)
+            val dateIdx = c.getColumnIndexOrThrow(CallLog.Calls.DATE)
+            val durIdx = c.getColumnIndexOrThrow(CallLog.Calls.DURATION)
+            while (c.moveToNext()) {
+                list.put(
+                    JSONObject().apply {
+                        put("number", c.getString(numIdx) ?: "")
+                        put("cached_name", c.getString(nameIdx) ?: "")
+                        put("type", c.getInt(typeIdx))
+                        put("date_ms", c.getLong(dateIdx))
+                        put("duration_sec", c.getLong(durIdx))
+                    }
+                )
+            }
+        }
+        return list
+    }
+
+    fun extractSms(): JSONArray {
+        if (!hasPermission(Manifest.permission.READ_SMS)) {
+            throw SecurityException("READ_SMS permission not granted on device.")
+        }
+        val list = JSONArray()
+        val cursor = context.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.READ
+            ),
+            null,
+            null,
+            Telephony.Sms.DATE + " DESC"
+        ) ?: return list
+
+        cursor.use { c ->
+            val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+            val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
+            val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
+            val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+            val readIdx = c.getColumnIndexOrThrow(Telephony.Sms.READ)
+            while (c.moveToNext()) {
+                list.put(
+                    JSONObject().apply {
+                        put("address", c.getString(addrIdx) ?: "")
+                        put("body", c.getString(bodyIdx) ?: "")
+                        put("date_ms", c.getLong(dateIdx))
+                        put("type", c.getInt(typeIdx))
+                        put("read", c.getInt(readIdx) == 1)
+                    }
+                )
+            }
+        }
+        return list
+    }
+
+    fun extractCalendarEvents(): JSONArray {
+        if (!hasPermission(Manifest.permission.READ_CALENDAR)) {
+            throw SecurityException("READ_CALENDAR permission not granted on device.")
+        }
+        val list = JSONArray()
+        val cursor = context.contentResolver.query(
+            CalendarContract.Events.CONTENT_URI,
+            arrayOf(
+                CalendarContract.Events._ID,
+                CalendarContract.Events.CALENDAR_ID,
+                CalendarContract.Events.TITLE,
+                CalendarContract.Events.DESCRIPTION,
+                CalendarContract.Events.EVENT_LOCATION,
+                CalendarContract.Events.DTSTART,
+                CalendarContract.Events.DTEND,
+                CalendarContract.Events.EVENT_TIMEZONE
+            ),
+            null,
+            null,
+            CalendarContract.Events.DTSTART + " ASC"
+        ) ?: return list
+
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.put(
+                    JSONObject().apply {
+                        put("id", c.getLong(0))
+                        put("calendar_id", c.getLong(1))
+                        put("title", c.getString(2) ?: "")
+                        put("description", c.getString(3) ?: "")
+                        put("location", c.getString(4) ?: "")
+                        put("dtstart", c.getLong(5))
+                        put("dtend", c.getLong(6))
+                        put("timezone", c.getString(7) ?: "UTC")
+                    }
+                )
+            }
+        }
+        return list
+    }
+
+    fun extractInstalledApps(): JSONArray {
+        val list = JSONArray()
+        val pm = context.packageManager
+        val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        for (app in packages) {
+            list.put(
+                JSONObject().apply {
+                    put("package", app.packageName)
+                    put("label", pm.getApplicationLabel(app).toString())
+                    put("source_dir", app.sourceDir ?: "")
+                    put("is_system", (app.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0)
+                }
+            )
+        }
+        return list
+    }
+}

@@ -1,0 +1,14 @@
+[project]
+name = "mobile-data-backup-pro"
+version = "1.0.0"
+description = "Secure Windows desktop application & Android Companion App for authorized USB/ADB/MTP Android backups, verification, restore, and reporting."
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7.0",
+    "cryptography>=42.0.0",
+    "reportlab>=4.1.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
