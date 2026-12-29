@@ -179,10 +179,20 @@ class MainWindow(QMainWindow):
         self.nav_group.idClicked.connect(self._on_nav)
         self.devices_view.devices_updated.connect(self._on_devices_updated)
         self.dashboard_view.refresh_btn.clicked.connect(self.refresh_all)
+        self.dashboard_view.action_connect.connect(lambda: self._navigate_to(1))
+        self.dashboard_view.action_full_backup.connect(lambda: self._navigate_to(4))
+        self.dashboard_view.action_selective_backup.connect(lambda: self._navigate_to(5))
+        self.dashboard_view.action_restore.connect(lambda: self._navigate_to(6))
         self.backup_view.backup_completed.connect(self.refresh_all)
         self.restore_view.vaults_changed.connect(self.refresh_all)
 
         self.refresh_all()
+
+    def _navigate_to(self, idx: int) -> None:
+        btn = self.nav_group.button(idx)
+        if btn:
+            btn.setChecked(True)
+        self._on_nav(idx)
 
     def _toggle_theme(self) -> None:
         self._is_dark = not self._is_dark
