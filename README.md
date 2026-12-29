@@ -1,28 +1,48 @@
 # Mobile Data Backup Pro
 
-A secure, production-oriented Windows desktop application and Kotlin Android Companion App for creating, verifying, and restoring authorized USB backups from Android smartphones.
+A secure, production-oriented **Windows desktop application** (Python 3.12 + PySide6) and **Kotlin Android Companion App** for creating, verifying, and restoring authorized USB backups from Android smartphones.
+
+---
+
+## Application Screenshots
+
+### Dashboard — KPIs, Encryption Coverage & Storage Usage
+![Dashboard](docs/screenshots/preview_dashboard.png)
+
+### Create Backup — Categories, AES-256-GCM Encryption & Live Telemetry
+![Create Backup](docs/screenshots/preview_backup.png)
+
+### Restore Center — Backup History, File Preview & Selective Restore
+![Restore Center](docs/screenshots/preview_restore.png)
+
+### Security Center — Encryption Status Indicator & Audit Trail
+![Security Center](docs/screenshots/preview_security.png)
+
+---
 
 ## Key Capabilities
 
 - **Multi-Channel Authorized Extraction**
-  - **ADB (Android Debug Bridge):** Device diagnostics, `/sdcard/DCIM`, `Pictures`, `Movies`, `Documents`, `Download`, third-party APK extraction, and authorized system settings.
-  - **MTP / Windows Portable Devices (WPD):** PowerShell Shell COM bridge for accessing user media and documents when USB File Transfer (MTP) is active.
-  - **Android Companion App (Kotlin):** Connects over `adb forward` (`127.0.0.1:29876`) with explicit user consent and runtime Android permissions to extract and restore Contacts, Call Logs, SMS, Calendar Events, and Installed Apps.
-- **Zero-Trust Encrypted Vault Storage**
-  - Chunked **AES-256-GCM** streaming encryption with **PBKDF2-HMAC-SHA256** (310,000 iterations), per-chunk AAD & nonces, key-check verification tokens, and SHA-256 signed `manifest.json`.
-- **Consent & Audit Trail**
-  - Explicit operator consent dialog before every backup, persisted in both the encrypted vault (`audit/consent_record.json`) and local SQLite catalog (`mdb_pro.sqlite3`).
-- **Cryptographic Verification & Selective Restore**
-  - Full manifest SHA-256 + per-file/per-chunk AES-GCM tag verification, local decrypted export, and selective restore back to Android.
+  - **ADB (Android Debug Bridge):** Controlled subprocess wrapper (`adb devices -l`, `get-state`, `getprop`, `df`, `pull`, `push`, `install`), `/sdcard/DCIM`, `Pictures`, `Movies`, `Documents`, `Download`, `Audio`/`Music`, accessible `WhatsApp Media`, and user-installed APKs.
+  - **MTP / Windows Portable Devices (WPD):** PowerShell `Shell.Application` COM bridge on Windows (plus Linux GVFS fallback).
+  - **Android Companion App (Kotlin + Jetpack):** Connects over `adb forward` (`127.0.0.1:29876`) using **Room Database**, **Storage Access Framework (SAF)**, **WorkManager**, **Contacts Provider** (with photos & groups), and **Telephony Provider** (where permitted).
+- **Backup Engine Features**
+  - Full, Selective, and Incremental backups, SHA-256 duplicate detection, Pause / Resume / Cancel, automatic retries on failed transfers, real-time speed (`MB/s`) and ETA telemetry, and desktop completion notifications.
+- **Zero-Trust Security & Storage**
+  - Chunked **AES-256-GCM** encryption with **PBKDF2-HMAC-SHA256** (310,000 iterations), SHA-256 signed JSON manifests, portable `.mdbp` encrypted backup archives, 12-table SQLite database (`PRAGMA foreign_keys = ON`, WAL mode, migrations), and zero raw key storage.
 - **Audit-Ready Reports**
-  - Export detailed backup and verification reports in **PDF**, **HTML**, and **JSON**.
+  - Export detailed 7-section reports in **PDF**, **CSV**, **JSON**, and **HTML**.
 
-## Project Structure
+---
 
-- `desktop/` — Python 3.12 + PySide6 Windows Desktop Application
-- `android_companion/` — Native Kotlin Android Companion Application (Gradle)
-- `tests/` — Automated `pytest` suite covering cryptography, storage, verification, reporting, and end-to-end backup/restore
-- `mobile_backup_pro.spec` & `build_windows.ps1` — Windows `.exe` packaging via PyInstaller
+## Documentation
+
+- [Installation Guide](docs/INSTALLATION_GUIDE.md)
+- [Urdu User Manual (اردو صارف گائیڈ)](docs/USER_MANUAL_URDU.md)
+- [Developer Guide](docs/DEVELOPER_GUIDE.md)
+- [Architecture Overview](docs/ARCHITECTURE.md)
+
+---
 
 ## Quick Start (Development)
 
@@ -30,7 +50,7 @@ A secure, production-oriented Windows desktop application and Kotlin Android Com
 python3 -m venv .venv
 source .venv/bin/activate   # On Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-pytest
+pytest -v
 python -m desktop.main
 ```
 
@@ -41,6 +61,6 @@ cd android_companion
 gradle assembleDebug
 ```
 
-## Building for Windows (`MobileDataBackupPro.exe`)
+## Building the Windows Installer (`MobileDataBackupPro_Setup_1.0.0.exe`)
 
-Run `.\build_windows.ps1` on Windows PowerShell.
+Run `.\build_windows.ps1` in Windows PowerShell (uses PyInstaller + `installer/windows_installer.iss` Inno Setup).
