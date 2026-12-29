@@ -77,11 +77,26 @@ def test_encrypted_vault_verify_export_and_reports(tmp_path: Path) -> None:
     assert exp_res.passed is True
     assert (export_dir / "companion" / "contacts.json").exists()
 
-    # Generate HTML, PDF, and JSON reports
+    # Generate HTML, PDF, CSV, and JSON reports
     loaded = storage.load_manifest("MDBP_TEST_001")
     html_p = reports.export_html(tmp_path / "r.html", loaded, res)
     pdf_p = reports.export_pdf(tmp_path / "r.pdf", loaded, res)
+    csv_p = reports.export_csv(tmp_path / "r.csv", loaded, res)
     json_p = reports.export_json(tmp_path / "r.json", loaded, res)
     assert html_p.stat().st_size > 500
     assert pdf_p.stat().st_size > 500
+    assert csv_p.stat().st_size > 150
     assert json_p.stat().st_size > 200
+    import json
+
+    parsed = json.loads(json_p.read_text(encoding="utf-8"))
+    for section in (
+        "backup_summary",
+        "device_information",
+        "category_wise_file_report",
+        "failed_files_report",
+        "storage_usage_report",
+        "restore_history",
+        "security_audit_report",
+    ):
+        assert section in parsed

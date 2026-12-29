@@ -1,4 +1,4 @@
-"""Detailed backup and verification reports view."""
+"""Detailed backup, restore, and security audit reports view."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class ReportsView(QWidget):
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
 
-        title = QLabel("Backup & Verification Reports")
+        title = QLabel("Backup, Storage & Security Audit Reports")
         title.setObjectName("PageTitle")
         layout.addWidget(title)
 
@@ -41,15 +41,17 @@ class ReportsView(QWidget):
 
         self.preview_btn = QPushButton("Load Preview")
         self.export_pdf_btn = QPushButton("Export PDF")
-        self.export_html_btn = QPushButton("Export HTML")
+        self.export_csv_btn = QPushButton("Export CSV")
         self.export_json_btn = QPushButton("Export JSON")
-        for b in (self.export_html_btn, self.export_json_btn):
+        self.export_html_btn = QPushButton("Export HTML")
+        for b in (self.export_csv_btn, self.export_json_btn, self.export_html_btn):
             b.setObjectName("SecondaryBtn")
 
         top_row.addWidget(self.preview_btn)
         top_row.addWidget(self.export_pdf_btn)
-        top_row.addWidget(self.export_html_btn)
+        top_row.addWidget(self.export_csv_btn)
         top_row.addWidget(self.export_json_btn)
+        top_row.addWidget(self.export_html_btn)
         layout.addLayout(top_row)
 
         self.browser = QTextBrowser()
@@ -57,8 +59,9 @@ class ReportsView(QWidget):
 
         self.preview_btn.clicked.connect(self._load_preview)
         self.export_pdf_btn.clicked.connect(lambda: self._export("pdf"))
-        self.export_html_btn.clicked.connect(lambda: self._export("html"))
+        self.export_csv_btn.clicked.connect(lambda: self._export("csv"))
         self.export_json_btn.clicked.connect(lambda: self._export("json"))
+        self.export_html_btn.clicked.connect(lambda: self._export("html"))
 
     def refresh(self) -> None:
         backups = self.storage.list_backups()
@@ -84,9 +87,10 @@ class ReportsView(QWidget):
             return
         try:
             manifest = self.storage.load_manifest(bid)
+            audit_logs = self.storage.get_audit_logs()
             with tempfile.TemporaryDirectory() as tmp:
                 html_path = Path(tmp) / "preview.html"
-                self.generator.export_html(html_path, manifest)
+                self.generator.export_html(html_path, manifest, audit_logs=audit_logs)
                 self.browser.setHtml(html_path.read_text(encoding="utf-8"))
         except Exception as exc:
             self.browser.setPlainText(f"Could not load report preview: {exc}")
@@ -96,7 +100,12 @@ class ReportsView(QWidget):
         if not bid:
             QMessageBox.information(self, "No Vault", "Select a backup vault first.")
             return
-        ext_map = {"pdf": "PDF Files (*.pdf)", "html": "HTML Files (*.html)", "json": "JSON Files (*.json)"}
+        ext_map = {
+            "pdf": "PDF Files (*.pdf)",
+            "csv": "CSV Files (*.csv)",
+            "json": "JSON Files (*.json)",
+            "html": "HTML Files (*.html)",
+        }
         out_path, _ = QFileDialog.getSaveFileName(
             self, f"Export {fmt.upper()} Report", f"{bid}_report.{fmt}", ext_map[fmt]
         )
@@ -104,13 +113,16 @@ class ReportsView(QWidget):
             return
         try:
             manifest = self.storage.load_manifest(bid)
+            audit_logs = self.storage.get_audit_logs()
             p = Path(out_path)
             if fmt == "pdf":
-                self.generator.export_pdf(p, manifest)
-            elif fmt == "html":
-                self.generator.export_html(p, manifest)
+                self.generator.export_pdf(p, manifest, audit_logs=audit_logs)
+            elif fmt == "csv":
+                self.generator.export_csv(p, manifest, audit_logs=audit_logs)
+            elif fmt == "json":
+                self.generator.export_json(p, manifest, audit_logs=audit_logs)
             else:
-                self.generator.export_json(p, manifest)
+                self.generator.export_html(p, manifest, audit_logs=audit_logs)
             QMessageBox.information(self, "Report Exported", f"Saved report to:\n{p}")
         except Exception as exc:
             QMessageBox.critical(self, "Export Failed", str(exc))
