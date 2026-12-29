@@ -140,6 +140,33 @@ class BackupManager:
         if not consent.categories:
             raise ValueError("Consent must authorize at least one data category.")
 
+        if device.adb_state == "unauthorized":
+            from .errors import UsbPermissionDeniedError
+
+            raise UsbPermissionDeniedError(
+                "Device is unauthorized. Unlock your phone and tap 'Allow USB Debugging' on the RSA prompt."
+            )
+        if device.adb_state in ("offline", "disconnected"):
+            from .errors import DeviceDisconnectedError
+
+            raise DeviceDisconnectedError(
+                "Device is offline or disconnected. Reconnect the USB data cable and rescan."
+            )
+        if not device.supported or (0 < device.sdk_int < 23):
+            from .errors import UnsupportedAndroidVersionError
+
+            raise UnsupportedAndroidVersionError(
+                f"Android SDK {device.sdk_int} is unsupported. Mobile Data Backup Pro requires Android 6.0 (API 23) or higher."
+            )
+
+        free_bytes = shutil.disk_usage(self.config.vault_root).free
+        if free_bytes < 50 * 1024 * 1024:
+            from .errors import InsufficientDiskSpaceError
+
+            raise InsufficientDiskSpaceError(
+                f"Only {free_bytes // (1024 * 1024)} MB free in {self.config.vault_root}. At least 50 MB is required."
+            )
+
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         short_id = uuid.uuid4().hex[:6]
         safe_serial = "".join(c if c.isalnum() else "_" for c in device.serial)[:16]

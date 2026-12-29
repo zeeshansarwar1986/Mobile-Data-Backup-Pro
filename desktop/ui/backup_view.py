@@ -354,8 +354,11 @@ class BackupView(QWidget):
         self.backup_completed.emit(manifest.backup_id)
 
     def _on_failed(self, err: str) -> None:
+        from desktop.core.errors import format_user_error
+
         self.start_btn.setEnabled(True)
         self.pause_btn.setEnabled(False)
         self.cancel_btn.setEnabled(False)
-        self.log_box.appendPlainText(f"[ERROR] {err}")
-        QMessageBox.critical(self, "Backup Failed", err)
+        title, msg = format_user_error(RuntimeError(err))
+        self.log_box.appendPlainText(f"[ERROR] {title}: {msg}")
+        QMessageBox.critical(self, title, msg)

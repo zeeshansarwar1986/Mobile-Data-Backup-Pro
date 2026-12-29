@@ -331,9 +331,13 @@ class RestoreView(QWidget):
             QMessageBox.information(self, "Restore Complete", msg)
 
     def _on_task_failed(self, err: str) -> None:
+        from desktop.core.errors import format_user_error
+
+        self.setEnabled(True)
         self._set_busy(False)
-        self.log_box.appendPlainText(f"[ERROR] {err}")
-        QMessageBox.critical(self, "Operation Failed", err)
+        title, msg = format_user_error(RuntimeError(err))
+        self.log_box.appendPlainText(f"[ERROR] {title}: {msg}")
+        QMessageBox.critical(self, title, msg)
 
     def _on_verify(self) -> None:
         sel = self._selected_backup()
