@@ -1,4 +1,4 @@
-; Inno Setup Script for Mobile Data Backup Pro
+; Inno Setup Script for Mobile Data Backup Pro (Windows 10 / Windows 11 x64)
 #define MyAppName "Mobile Data Backup Pro"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "Mobile Data Backup Pro"
@@ -16,32 +16,40 @@ VersionInfoDescription=Authorized Android USB Backup, Verification, and Restore
 MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-DefaultDirName={autopf}\MobileDataBackupPro
+DefaultDirName={autopf}\Mobile Data Backup Pro
 DefaultGroupName={#MyAppName}
+DisableWelcomePage=no
+DisableDirPage=no
+DisableProgramGroupPage=no
+DisableFinishedPage=no
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist\installer
 OutputBaseFilename=MobileDataBackupPro_Setup
 SetupIconFile=assets\app_icon.ico
+WizardImageFile=assets\wizard_banner.bmp
+WizardSmallImageFile=assets\wizard_small.bmp
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+Name: "startmenuicon"; Description: "Create a &Start Menu shortcut"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
 Source: "..\dist\MobileDataBackupPro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\_internal\installer\assets\app_icon.png"
-Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\_internal\installer\assets\app_icon.ico"; Tasks: startmenuicon
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"; Tasks: startmenuicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\_internal\installer\assets\app_icon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
