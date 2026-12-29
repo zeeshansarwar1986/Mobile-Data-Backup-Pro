@@ -8,6 +8,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.mobiledatabackup.pro.data.BackupSessionEntity
+import com.mobiledatabackup.pro.data.CompanionDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -196,11 +198,26 @@ class BackupBridgeService : Service() {
             "EXTRACT_INSTALLED_APPS" -> {
                 requireConsent("installed_apps")
                 val data = extractor.extractInstalledApps()
+                val digest = sha256(data.toString())
+                logSession("EXTRACT_INSTALLED_APPS", data.length(), "ok", digest)
                 JSONObject().apply {
                     put("ok", true)
                     put("count", data.length())
                     put("data", data)
-                    put("sha256", sha256(data.toString()))
+                    put("sha256", digest)
+                }
+            }
+
+            "EXTRACT_SAF_FILES" -> {
+                val grants = CompanionDatabase.getInstance(this).dao().getAllSafGrants()
+                val data = extractor.extractSafDocuments(grants.map { it.treeUri })
+                val digest = sha256(data.toString())
+                logSession("EXTRACT_SAF_FILES", data.length(), "ok", digest)
+                JSONObject().apply {
+                    put("ok", true)
+                    put("count", data.length())
+                    put("data", data)
+                    put("sha256", digest)
                 }
             }
 
@@ -208,6 +225,7 @@ class BackupBridgeService : Service() {
                 requireConsent("contacts")
                 val items = payload.optJSONArray("items") ?: JSONArray()
                 val count = restorer.restoreContacts(items)
+                logSession("RESTORE_CONTACTS", count, "ok", "")
                 JSONObject().apply {
                     put("ok", true)
                     put("restored", count)
@@ -218,6 +236,7 @@ class BackupBridgeService : Service() {
                 requireConsent("calendar")
                 val items = payload.optJSONArray("items") ?: JSONArray()
                 val count = restorer.restoreCalendarEvents(items)
+                logSession("RESTORE_CALENDAR", count, "ok", "")
                 JSONObject().apply {
                     put("ok", true)
                     put("restored", count)
@@ -228,6 +247,20 @@ class BackupBridgeService : Service() {
                 put("ok", false)
                 put("error", "Unsupported action: $action")
             }
+        }
+    }
+
+    private fun logSession(action: String, count: Int, status: String, sha256: String) {
+        try {
+            CompanionDatabase.getInstance(this).dao().insertBackupSession(
+                BackupSessionEntity(
+                    action = action,
+                    itemCount = count,
+                    status = status,
+                    sha256 = sha256
+                )
+            )
+        } catch (_: Exception) {
         }
     }
 

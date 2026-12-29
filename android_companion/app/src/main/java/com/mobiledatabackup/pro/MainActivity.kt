@@ -12,11 +12,18 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
+import com.mobiledatabackup.pro.data.CompanionDatabase
+import com.mobiledatabackup.pro.data.ConsentAuditEntity
+import com.mobiledatabackup.pro.data.SafGrantEntity
+import com.mobiledatabackup.pro.workers.ScheduledHousekeepingWorker
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var consentManager: ConsentManager
     private lateinit var statusText: TextView
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -26,9 +33,27 @@ class MainActivity : AppCompatActivity() {
             "Bridge running: ${BackupBridgeService.isRunning}"
     }
 
+    private val safTreeLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            contentResolver.takePersistableUriPermission(uri, flags)
+            val name = DocumentFile.fromTreeUri(this, uri)?.name ?: uri.toString()
+            ioExecutor.execute {
+                CompanionDatabase.getInstance(this).dao().upsertSafGrant(
+                    SafGrantEntity(treeUri = uri.toString(), displayName = name)
+                )
+            }
+            statusText.text = "SAF Folder authorized: $name\n" +
+                "USB Bridge: ${if (BackupBridgeService.isRunning) "ACTIVE (port 29876)" else "STOPPED"}"
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         consentManager = ConsentManager(this)
+        ScheduledHousekeepingWorker.schedule(this)
 
         val root = ScrollView(this)
         val layout = LinearLayout(this).apply {
@@ -54,9 +79,21 @@ class MainActivity : AppCompatActivity() {
             isChecked = consentManager.isBackupAuthorized
             setOnCheckedChangeListener { _, isChecked ->
                 consentManager.isBackupAuthorized = isChecked
+                val cats = if (isChecked) {
+                    setOf("contacts", "call_logs", "sms_messages", "calendar", "installed_apps")
+                } else {
+                    emptySet()
+                }
                 if (isChecked) {
-                    consentManager.setAuthorizedCategories(
-                        setOf("contacts", "call_logs", "sms_messages", "calendar", "installed_apps")
+                    consentManager.setAuthorizedCategories(cats)
+                }
+                ioExecutor.execute {
+                    CompanionDatabase.getInstance(this@MainActivity).dao().insertConsentAudit(
+                        ConsentAuditEntity(
+                            operatorName = consentManager.operatorName,
+                            authorized = isChecked,
+                            categoriesCsv = cats.joinToString(",")
+                        )
                     )
                 }
                 refreshStatus()
@@ -66,6 +103,11 @@ class MainActivity : AppCompatActivity() {
         val btnPermissions = Button(this).apply {
             text = "Grant Backup Permissions"
             setOnClickListener { requestAllPermissions() }
+        }
+
+        val btnSafFolder = Button(this).apply {
+            text = "Authorize Folder (Storage Access Framework)"
+            setOnClickListener { safTreeLauncher.launch(null) }
         }
 
         val btnStartBridge = Button(this).apply {
@@ -89,6 +131,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(statusText)
         layout.addView(consentSwitch)
         layout.addView(btnPermissions)
+        layout.addView(btnSafFolder)
         layout.addView(btnStartBridge)
         layout.addView(btnStopBridge)
         root.addView(layout)

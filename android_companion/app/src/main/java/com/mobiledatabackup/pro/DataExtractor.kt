@@ -3,12 +3,14 @@ package com.mobiledatabackup.pro
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -231,5 +233,42 @@ class DataExtractor(private val context: Context) {
             )
         }
         return list
+    }
+
+    fun extractSafDocuments(treeUris: List<String>, maxItems: Int = 500): JSONArray {
+        val list = JSONArray()
+        for (uriStr in treeUris) {
+            val root = DocumentFile.fromTreeUri(context, Uri.parse(uriStr)) ?: continue
+            collectSafRecursive(root, "", list, maxItems)
+            if (list.length() >= maxItems) break
+        }
+        return list
+    }
+
+    private fun collectSafRecursive(
+        dir: DocumentFile,
+        prefix: String,
+        out: JSONArray,
+        maxItems: Int
+    ) {
+        if (out.length() >= maxItems) return
+        for (child in dir.listFiles()) {
+            if (out.length() >= maxItems) break
+            val name = child.name ?: continue
+            val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+            if (child.isDirectory) {
+                collectSafRecursive(child, rel, out, maxItems)
+            } else if (child.isFile) {
+                out.put(
+                    JSONObject().apply {
+                        put("relative_path", rel)
+                        put("uri", child.uri.toString())
+                        put("mime_type", child.type ?: "application/octet-stream")
+                        put("size_bytes", child.length())
+                        put("last_modified_ms", child.lastModified())
+                    }
+                )
+            }
+        }
     }
 }
