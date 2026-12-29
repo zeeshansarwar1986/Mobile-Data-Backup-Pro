@@ -1,19 +1,47 @@
-; Inno Setup Script for Mobile Data Backup Pro (Windows Installer)
+; Inno Setup Script for Mobile Data Backup Pro
+#define MyAppName "Mobile Data Backup Pro"
+#define MyAppVersion "1.0.0"
+#define MyAppPublisher "Mobile Data Backup Pro"
+#define MyAppExeName "MobileDataBackupPro.exe"
+
 [Setup]
-AppName=Mobile Data Backup Pro
-AppVersion=1.0.0
+AppId={{8D6E4A2C-9F31-4B5E-9A12-1E7C5D8A90F1}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+VersionInfoVersion=1.0.0.0
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription=Authorized Android USB Backup, Verification, and Restore
 DefaultDirName={autopf}\MobileDataBackupPro
-DefaultGroupName=Mobile Data Backup Pro
-OutputBaseFilename=MobileDataBackupPro_Setup_1.0.0
+DefaultGroupName={#MyAppName}
+AllowNoIcons=yes
+LicenseFile=..\LICENSE
+OutputDir=..\dist\installer
+OutputBaseFilename=MobileDataBackupPro_Setup_{#MyAppVersion}
+SetupIconFile=assets\app_icon.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
 SolidCompression=yes
+WizardStyle=modern
+PrivilegesRequired=lowest
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
-Source: "..\dist\MobileDataBackupPro.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\MobileDataBackupPro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Mobile Data Backup Pro"; Filename: "{app}\MobileDataBackupPro.exe"
-Name: "{commondesktop}\Mobile Data Backup Pro"; Filename: "{app}\MobileDataBackupPro.exe"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\_internal\installer\assets\app_icon.png"
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\MobileDataBackupPro.exe"; Description: "Launch Mobile Data Backup Pro"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"

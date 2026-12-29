@@ -3,19 +3,40 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from desktop.core.config import AppConfig
+from desktop.core.database import DatabaseManager
+from desktop.ui.first_run_wizard import FirstRunWizard
 from desktop.ui.main_window import MainWindow
 from desktop.ui.theme import DARK_QSS
 
 
-def run_app(argv: list[str] | None = None) -> int:
+def run_app(argv: list[str] | None = None, skip_wizard: bool = False) -> int:
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("Mobile Data Backup Pro")
     app.setStyleSheet(DARK_QSS)
 
-    window = MainWindow(AppConfig())
+    icon_path = Path(__file__).resolve().parents[1] / "installer" / "assets" / "app_icon.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
+
+    config = AppConfig()
+    config.ensure_dirs()
+    db = DatabaseManager(config.db_path)
+
+    if not skip_wizard and db.get_setting("first_run_completed", "0") != "1":
+        wizard = FirstRunWizard(config, db)
+        wizard.exec()
+
+    saved_vault = db.get_setting("vault_root", "")
+    if saved_vault:
+        config.vault_root = Path(saved_vault)
+        config.ensure_dirs()
+
+    window = MainWindow(config)
     window.show()
     return app.exec()

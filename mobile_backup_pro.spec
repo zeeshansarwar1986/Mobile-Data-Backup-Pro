@@ -1,12 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+from pathlib import Path
+
+datas = [
+    ('android_companion/app/build/outputs/apk/debug/app-debug.apk', 'android_companion/app/build/outputs/apk/debug'),
+    ('installer/assets/app_icon.png', 'installer/assets'),
+]
+if Path('platform-tools').exists():
+    datas.append(('platform-tools', 'platform-tools'))
 
 a = Analysis(
     ['desktop/main.py'],
     pathex=['.'],
     binaries=[],
-    datas=[
-        ('android_companion/app/build/outputs/apk/debug/app-debug.apk', 'android_companion/app/build/outputs/apk/debug'),
-    ],
+    datas=datas,
     hiddenimports=['PySide6', 'cryptography', 'reportlab'],
     hookspath=[],
     hooksconfig={},
@@ -19,18 +26,24 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='MobileDataBackupPro',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
     console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
+    icon='installer/assets/app_icon.ico',
+    version='installer/version_info.txt',
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='MobileDataBackupPro',
 )
