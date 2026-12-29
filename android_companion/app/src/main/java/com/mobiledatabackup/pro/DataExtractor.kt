@@ -163,6 +163,9 @@ class DataExtractor(private val context: Context) {
             throw SecurityException("READ_CALL_LOG permission not granted on device.")
         }
         val list = JSONArray()
+        val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
         val cursor = context.contentResolver.query(
             CallLog.Calls.CONTENT_URI,
             arrayOf(
@@ -184,12 +187,25 @@ class DataExtractor(private val context: Context) {
             val dateIdx = c.getColumnIndexOrThrow(CallLog.Calls.DATE)
             val durIdx = c.getColumnIndexOrThrow(CallLog.Calls.DURATION)
             while (c.moveToNext()) {
+                val dateMs = c.getLong(dateIdx)
+                val callType = c.getInt(typeIdx)
+                val typeLabel = when (callType) {
+                    CallLog.Calls.INCOMING_TYPE -> "incoming"
+                    CallLog.Calls.OUTGOING_TYPE -> "outgoing"
+                    CallLog.Calls.MISSED_TYPE -> "missed"
+                    CallLog.Calls.REJECTED_TYPE -> "rejected"
+                    CallLog.Calls.BLOCKED_TYPE -> "blocked"
+                    CallLog.Calls.VOICEMAIL_TYPE -> "voicemail"
+                    else -> "other"
+                }
                 list.put(
                     JSONObject().apply {
                         put("number", c.getString(numIdx) ?: "")
                         put("cached_name", c.getString(nameIdx) ?: "")
-                        put("type", c.getInt(typeIdx))
-                        put("date_ms", c.getLong(dateIdx))
+                        put("type", callType)
+                        put("type_label", typeLabel)
+                        put("date_ms", dateMs)
+                        put("date_iso", isoFmt.format(java.util.Date(dateMs)))
                         put("duration_sec", c.getLong(durIdx))
                     }
                 )
@@ -307,10 +323,31 @@ class DataExtractor(private val context: Context) {
         val pm = context.packageManager
         val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
         for (app in packages) {
+            val pkgInfo = try {
+                pm.getPackageInfo(app.packageName, 0)
+            } catch (_: Exception) {
+                null
+            }
+            val versionName = pkgInfo?.versionName ?: ""
+            val versionCode = if (pkgInfo != null && Build.VERSION.SDK_INT >= 28) {
+                pkgInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo?.versionCode?.toLong() ?: 0L
+            }
+            val apkSize = try {
+                val src = app.sourceDir
+                if (!src.isNullOrEmpty()) java.io.File(src).length() else 0L
+            } catch (_: Exception) {
+                0L
+            }
             list.put(
                 JSONObject().apply {
                     put("package", app.packageName)
                     put("label", pm.getApplicationLabel(app).toString())
+                    put("version_name", versionName)
+                    put("version_code", versionCode)
+                    put("apk_size_bytes", apkSize)
                     put("source_dir", app.sourceDir ?: "")
                     put("is_system", (app.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0)
                 }

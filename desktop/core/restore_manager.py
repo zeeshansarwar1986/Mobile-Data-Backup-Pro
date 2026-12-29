@@ -167,6 +167,8 @@ class RestoreManager:
                     elif item.category in (
                         DataCategory.MEDIA_PHOTOS_VIDEOS.value,
                         DataCategory.DOCUMENTS_DOWNLOADS.value,
+                        DataCategory.AUDIO_MUSIC.value,
+                        DataCategory.WHATSAPP_MEDIA.value,
                     ):
                         # Strip leading `files/` or `mtp/` prefix to restore to /sdcard/...
                         parts = item.relative_path.split("/", 1)
