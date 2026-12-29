@@ -6,6 +6,8 @@ import base64
 import json
 import shutil
 import sqlite3
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -389,3 +391,126 @@ class VaultStorage:
         with self._connect() as conn:
             conn.execute("DELETE FROM backups WHERE backup_id = ?", (backup_id,))
             conn.execute("DELETE FROM verification_logs WHERE backup_id = ?", (backup_id,))
+
+    def get_audit_logs(self) -> dict[str, list[dict[str, Any]]]:
+        with self._connect() as conn:
+            consents = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM consent_logs ORDER BY timestamp DESC"
+                ).fetchall()
+            ]
+            verifications = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM verification_logs ORDER BY verified_at DESC"
+                ).fetchall()
+            ]
+        return {"consent_logs": consents, "verification_logs": verifications}
+
+    def export_archive(
+        self,
+        backup_id: str,
+        dst_archive: Path,
+        password: str | None = None,
+    ) -> Path:
+        """Package a backup vault into a single portable `.mdbp` archive (AES-256-GCM encrypted if password given)."""
+        manifest = self.load_manifest(backup_id)
+        vault_dir = self.get_vault_dir(backup_id)
+        dst_archive.parent.mkdir(parents=True, exist_ok=True)
+
+        with tempfile.TemporaryDirectory(prefix="mdbp_arch_") as tmp:
+            zip_path = Path(tmp) / f"{backup_id}.zip"
+            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for p in vault_dir.rglob("*"):
+                    if p.is_file():
+                        zf.write(p, arcname=f"{backup_id}/{p.relative_to(vault_dir).as_posix()}")
+
+            if manifest.encrypted or password:
+                pw = password
+                if not pw:
+                    raise CryptoError("Password required to export an encrypted archive.")
+                salt = generate_salt(32)
+                key = derive_key(pw, salt, DEFAULT_KDF_ITERATIONS)
+                enc_payload = Path(tmp) / "archive.enc"
+                plain_sha, _, nonce_b64 = encrypt_file(zip_path, enc_payload, key, aad=b"mdbp_archive")
+                header = {
+                    "format": "MDBP_ARCHIVE_V1",
+                    "backup_id": backup_id,
+                    "encrypted": True,
+                    "salt_b64": base64.b64encode(salt).decode("ascii"),
+                    "nonce_b64": nonce_b64,
+                    "kdf_iterations": DEFAULT_KDF_ITERATIONS,
+                    "archive_sha256": plain_sha,
+                }
+                header_bytes = (json.dumps(header) + "\n").encode("utf-8")
+                with dst_archive.open("wb") as fout:
+                    fout.write(header_bytes)
+                    shutil.copyfileobj(enc_payload.open("rb"), fout)
+            else:
+                shutil.copy2(zip_path, dst_archive)
+
+        return dst_archive
+
+    def import_archive(self, src_archive: Path, password: str | None = None) -> str:
+        """Import a portable `.mdbp` encrypted (or plain zip) archive into the vault catalog."""
+        if not src_archive.exists():
+            raise FileNotFoundError(f"Archive not found: {src_archive}")
+
+        with tempfile.TemporaryDirectory(prefix="mdbp_imp_") as tmp:
+            zip_path = Path(tmp) / "restored.zip"
+            with src_archive.open("rb") as fin:
+                first_line = fin.readline()
+                is_mdbp = first_line.startswith(b"{") and b"MDBP_ARCHIVE_V1" in first_line
+                if is_mdbp:
+                    header = json.loads(first_line.decode("utf-8"))
+                    if not password:
+                        raise CryptoError("Password required to decrypt this .mdbp archive.")
+                    salt = base64.b64decode(header["salt_b64"].encode("ascii"))
+                    key = derive_key(password, salt, header.get("kdf_iterations", DEFAULT_KDF_ITERATIONS))
+                    enc_tmp = Path(tmp) / "payload.enc"
+                    with enc_tmp.open("wb") as fenc:
+                        shutil.copyfileobj(fin, fenc)
+                    sha = decrypt_file(
+                        enc_tmp, zip_path, key, header["nonce_b64"], aad=b"mdbp_archive"
+                    )
+                    if sha != header["archive_sha256"]:
+                        raise CryptoError("Archive SHA-256 verification failed.")
+                else:
+                    shutil.copy2(src_archive, zip_path)
+
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = zf.namelist()
+                if not names:
+                    raise ValueError("Empty backup archive.")
+                backup_id = names[0].split("/")[0]
+                zf.extractall(self.config.vault_root)
+
+        manifest = self.load_manifest(backup_id)
+        dev = manifest.device
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO backups (
+                    backup_id, device_serial, device_name, created_at, completed_at,
+                    encrypted, status, total_items, total_original_bytes, total_stored_bytes,
+                    vault_path, manifest_sha256
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    manifest.backup_id,
+                    dev.get("serial", "unknown"),
+                    dev.get("model", "Imported Device"),
+                    manifest.created_at,
+                    manifest.completed_at,
+                    1 if manifest.encrypted else 0,
+                    manifest.status,
+                    len(manifest.items),
+                    manifest.total_original_bytes,
+                    manifest.total_stored_bytes,
+                    str(self.get_vault_dir(backup_id)),
+                    manifest.manifest_sha256,
+                ),
+            )
+        return backup_id
+

@@ -98,11 +98,17 @@ class RestoreView(QWidget):
         self.verify_btn = QPushButton("Verify Integrity")
         self.export_btn = QPushButton("Decrypt & Export to Folder")
         self.export_btn.setObjectName("SecondaryBtn")
+        self.archive_export_btn = QPushButton("Export Archive (.mdbp)")
+        self.archive_export_btn.setObjectName("SecondaryBtn")
+        self.archive_import_btn = QPushButton("Import Archive")
+        self.archive_import_btn.setObjectName("SecondaryBtn")
         self.restore_btn = QPushButton("Restore to Device")
         self.delete_btn = QPushButton("Delete Vault")
         self.delete_btn.setObjectName("DangerBtn")
         btn_row.addWidget(self.verify_btn)
         btn_row.addWidget(self.export_btn)
+        btn_row.addWidget(self.archive_export_btn)
+        btn_row.addWidget(self.archive_import_btn)
         btn_row.addWidget(self.restore_btn)
         btn_row.addStretch()
         btn_row.addWidget(self.delete_btn)
@@ -120,11 +126,20 @@ class RestoreView(QWidget):
 
         self.verify_btn.clicked.connect(self._on_verify)
         self.export_btn.clicked.connect(self._on_export)
+        self.archive_export_btn.clicked.connect(self._on_export_archive)
+        self.archive_import_btn.clicked.connect(self._on_import_archive)
         self.restore_btn.clicked.connect(self._on_restore)
         self.delete_btn.clicked.connect(self._on_delete)
 
     def _set_busy(self, busy: bool) -> None:
-        for btn in (self.verify_btn, self.export_btn, self.restore_btn, self.delete_btn):
+        for btn in (
+            self.verify_btn,
+            self.export_btn,
+            self.archive_export_btn,
+            self.archive_import_btn,
+            self.restore_btn,
+            self.delete_btn,
+        ):
             btn.setEnabled(not busy)
 
     def set_devices(self, devices: list[DeviceInfo]) -> None:
@@ -188,6 +203,10 @@ class RestoreView(QWidget):
             msg = f"Exported {res.restored_items}/{res.total_items} items."
             self.log_box.appendPlainText(f"[EXPORT] {msg}")
             QMessageBox.information(self, "Export Complete", msg)
+        elif task_name == "archive_export":
+            msg = f"Portable encrypted archive saved to:\n{res}"
+            self.log_box.appendPlainText(f"[ARCHIVE] {msg}")
+            QMessageBox.information(self, "Archive Exported", msg)
         elif task_name == "restore":
             msg = (
                 f"Restored {res.restored_items}/{res.total_items} items "
@@ -274,6 +293,47 @@ class RestoreView(QWidget):
             )
 
         self._launch_worker("restore", run)
+
+    def _on_export_archive(self) -> None:
+        sel = self._selected_backup()
+        if not sel:
+            return
+        backup_id, encrypted = sel
+        pw = self._prompt_password(encrypted)
+        if encrypted and pw == "":
+            return
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "Export Portable Encrypted Archive", f"{backup_id}.mdbp", "MDBP Archive (*.mdbp)"
+        )
+        if not out_path:
+            return
+        self._launch_worker(
+            "archive_export",
+            lambda: self.storage.export_archive(backup_id, Path(out_path), password=pw),
+        )
+
+    def _on_import_archive(self) -> None:
+        src_path, _ = QFileDialog.getOpenFileName(
+            self, "Import Portable Backup Archive", "", "MDBP Archive (*.mdbp *.zip)"
+        )
+        if not src_path:
+            return
+        pw, ok = QInputDialog.getText(
+            self,
+            "Archive Password",
+            "Enter password (leave blank if unencrypted):",
+            QLineEdit.EchoMode.Password,
+        )
+        if not ok:
+            return
+        try:
+            bid = self.storage.import_archive(Path(src_path), password=pw or None)
+            self.log_box.appendPlainText(f"[IMPORT] Imported archive vault: {bid}")
+            self.refresh()
+            self.vaults_changed.emit()
+            QMessageBox.information(self, "Import Complete", f"Imported vault:\n{bid}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Import Failed", str(exc))
 
     def _on_delete(self) -> None:
         sel = self._selected_backup()
