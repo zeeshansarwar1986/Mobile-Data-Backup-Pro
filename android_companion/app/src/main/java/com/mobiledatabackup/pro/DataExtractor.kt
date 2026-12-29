@@ -198,11 +198,21 @@ class DataExtractor(private val context: Context) {
         return list
     }
 
+    fun isDefaultSmsApp(): Boolean {
+        val defaultPkg = Telephony.Sms.getDefaultSmsPackage(context)
+        return defaultPkg == context.packageName
+    }
+
     fun extractSms(): JSONArray {
         if (!hasPermission(Manifest.permission.READ_SMS)) {
-            throw SecurityException("READ_SMS permission not granted on device.")
+            throw SecurityException(
+                "READ_SMS permission not granted or restricted by Android distribution policy."
+            )
         }
         val list = JSONArray()
+        val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
         val cursor = context.contentResolver.query(
             Telephony.Sms.CONTENT_URI,
             arrayOf(
@@ -224,12 +234,25 @@ class DataExtractor(private val context: Context) {
             val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
             val readIdx = c.getColumnIndexOrThrow(Telephony.Sms.READ)
             while (c.moveToNext()) {
+                val dateMs = c.getLong(dateIdx)
+                val msgType = c.getInt(typeIdx)
+                val typeLabel = when (msgType) {
+                    Telephony.Sms.MESSAGE_TYPE_INBOX -> "inbox"
+                    Telephony.Sms.MESSAGE_TYPE_SENT -> "sent"
+                    Telephony.Sms.MESSAGE_TYPE_DRAFT -> "draft"
+                    Telephony.Sms.MESSAGE_TYPE_OUTBOX -> "outbox"
+                    Telephony.Sms.MESSAGE_TYPE_FAILED -> "failed"
+                    Telephony.Sms.MESSAGE_TYPE_QUEUED -> "queued"
+                    else -> "other"
+                }
                 list.put(
                     JSONObject().apply {
                         put("address", c.getString(addrIdx) ?: "")
                         put("body", c.getString(bodyIdx) ?: "")
-                        put("date_ms", c.getLong(dateIdx))
-                        put("type", c.getInt(typeIdx))
+                        put("date_ms", dateMs)
+                        put("date_iso", isoFmt.format(java.util.Date(dateMs)))
+                        put("type", msgType)
+                        put("type_label", typeLabel)
                         put("read", c.getInt(readIdx) == 1)
                     }
                 )

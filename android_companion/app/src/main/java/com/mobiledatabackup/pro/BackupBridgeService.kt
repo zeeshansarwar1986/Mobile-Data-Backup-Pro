@@ -176,11 +176,14 @@ class BackupBridgeService : Service() {
             "EXTRACT_SMS" -> {
                 requireConsent("sms_messages")
                 val data = extractor.extractSms()
+                val digest = sha256(data.toString())
+                logSession("EXTRACT_SMS", data.length(), "ok", digest)
                 JSONObject().apply {
                     put("ok", true)
                     put("count", data.length())
+                    put("default_sms_handler", extractor.isDefaultSmsApp())
                     put("data", data)
-                    put("sha256", sha256(data.toString()))
+                    put("sha256", digest)
                 }
             }
 
