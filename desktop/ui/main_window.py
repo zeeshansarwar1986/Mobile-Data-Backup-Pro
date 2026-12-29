@@ -1,16 +1,19 @@
-"""Main window for Mobile Data Backup Pro."""
+"""Main window for Mobile Data Backup Pro with Dark/Light toggle and smooth transitions."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QPushButton,
     QStackedWidget,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -27,6 +30,7 @@ from desktop.ui.dashboard_view import DashboardView
 from desktop.ui.devices_view import DevicesView
 from desktop.ui.reports_view import ReportsView
 from desktop.ui.restore_view import RestoreView
+from desktop.ui.theme import DARK_QSS, LIGHT_QSS
 
 
 class MainWindow(QMainWindow):
@@ -34,6 +38,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config = config or AppConfig()
         self.config.ensure_dirs()
+        self._is_dark = True
+        self._fade_anim: QPropertyAnimation | None = None
 
         self.storage = VaultStorage(self.config)
         self.adb = AdbEngine(self.config.adb_path)
@@ -43,7 +49,8 @@ class MainWindow(QMainWindow):
         self.restore_manager = RestoreManager(self.config, self.storage, self.adb)
 
         self.setWindowTitle(f"{self.config.app_name} v{self.config.app_version}")
-        self.resize(1180, 760)
+        self.resize(1220, 780)
+        self.setMinimumSize(960, 640)
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -54,26 +61,27 @@ class MainWindow(QMainWindow):
         # Sidebar
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(230)
+        sidebar.setFixedWidth(240)
         sb_layout = QVBoxLayout(sidebar)
-        sb_layout.setContentsMargins(14, 18, 14, 18)
+        sb_layout.setContentsMargins(16, 20, 16, 20)
         sb_layout.setSpacing(6)
 
         brand = QLabel("Mobile Data\nBackup Pro")
         brand.setObjectName("BrandTitle")
-        sub = QLabel("Authorized USB • AES-256-GCM")
+        sub = QLabel("ENTERPRISE USB • AES-256-GCM")
         sub.setObjectName("BrandSubtitle")
         sb_layout.addWidget(brand)
         sb_layout.addWidget(sub)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
-        nav_labels = [
-            "Dashboard",
-            "Create Backup",
-            "Verify & Restore",
-            "Devices & Companion",
-            "Backup Reports",
+        style = self.style()
+        nav_items = [
+            ("Dashboard", QStyle.StandardPixmap.SP_ComputerIcon),
+            ("Create Backup", QStyle.StandardPixmap.SP_DriveHDIcon),
+            ("Verify & Restore", QStyle.StandardPixmap.SP_DialogApplyButton),
+            ("Devices & Companion", QStyle.StandardPixmap.SP_DriveNetIcon),
+            ("Backup Reports", QStyle.StandardPixmap.SP_FileDialogDetailedView),
         ]
         self.stack = QStackedWidget()
 
@@ -91,8 +99,9 @@ class MainWindow(QMainWindow):
             self.reports_view,
         ]
 
-        for idx, (label, view) in enumerate(zip(nav_labels, views)):
-            btn = QPushButton(label)
+        for idx, ((label, icon_enum), view) in enumerate(zip(nav_items, views)):
+            btn = QPushButton(f"  {label}")
+            btn.setIcon(style.standardIcon(icon_enum))
             btn.setObjectName("NavButton")
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -103,6 +112,13 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(view)
 
         sb_layout.addStretch()
+
+        self.theme_btn = QPushButton("Switch to Light Theme")
+        self.theme_btn.setObjectName("SecondaryBtn")
+        self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_btn.clicked.connect(self._toggle_theme)
+        sb_layout.addWidget(self.theme_btn)
+
         vault_lbl = QLabel(f"Vault:\n{self.config.vault_root}")
         vault_lbl.setObjectName("MutedLabel")
         vault_lbl.setWordWrap(True)
@@ -111,7 +127,7 @@ class MainWindow(QMainWindow):
         root.addWidget(sidebar)
         content_wrap = QWidget()
         cw_layout = QVBoxLayout(content_wrap)
-        cw_layout.setContentsMargins(20, 20, 20, 20)
+        cw_layout.setContentsMargins(22, 22, 22, 22)
         cw_layout.addWidget(self.stack)
         root.addWidget(content_wrap, 1)
 
@@ -123,8 +139,28 @@ class MainWindow(QMainWindow):
 
         self.refresh_all()
 
+    def _toggle_theme(self) -> None:
+        self._is_dark = not self._is_dark
+        app = QApplication.instance()
+        if app:
+            app.setStyleSheet(DARK_QSS if self._is_dark else LIGHT_QSS)
+        self.theme_btn.setText("Switch to Light Theme" if self._is_dark else "Switch to Dark Theme")
+
     def _on_nav(self, idx: int) -> None:
         self.stack.setCurrentIndex(idx)
+        target = self.stack.currentWidget()
+        if target:
+            effect = QGraphicsOpacityEffect(target)
+            target.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b"opacity", self)
+            anim.setDuration(180)
+            anim.setStartValue(0.35)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.finished.connect(lambda: target.setGraphicsEffect(None))
+            anim.start()
+            self._fade_anim = anim
+
         if idx == 0:
             self.dashboard_view.refresh()
         elif idx == 2:
