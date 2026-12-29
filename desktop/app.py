@@ -16,7 +16,10 @@ from desktop.ui.theme import DARK_QSS
 
 
 def run_app(argv: list[str] | None = None, skip_wizard: bool = False) -> int:
-    app = QApplication(argv if argv is not None else sys.argv)
+    args = argv if argv is not None else sys.argv
+    smoke_test = "--smoke-test" in args
+
+    app = QApplication(args)
     app.setApplicationName("Mobile Data Backup Pro")
     app.setStyleSheet(DARK_QSS)
 
@@ -28,7 +31,7 @@ def run_app(argv: list[str] | None = None, skip_wizard: bool = False) -> int:
     config.ensure_dirs()
     db = DatabaseManager(config.db_path)
 
-    if not skip_wizard and db.get_setting("first_run_completed", "0") != "1":
+    if not smoke_test and not skip_wizard and db.get_setting("first_run_completed", "0") != "1":
         wizard = FirstRunWizard(config, db)
         wizard.exec()
 
@@ -38,5 +41,9 @@ def run_app(argv: list[str] | None = None, skip_wizard: bool = False) -> int:
         config.ensure_dirs()
 
     window = MainWindow(config)
+    if smoke_test:
+        print(f"SMOKE_TEST_OK: {window.windowTitle()} | Tables: {len(db.list_tables())}")
+        return 0
+
     window.show()
     return app.exec()

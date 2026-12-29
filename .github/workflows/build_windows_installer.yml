@@ -32,8 +32,14 @@ jobs:
       - name: Run automated tests
         run: pytest -v
 
-      - name: Build PyInstaller bundle
+      - name: Build PyInstaller bundle (--onedir)
         run: pyinstaller --clean --noconfirm mobile_backup_pro.spec
+
+      - name: Test packaged executable (--smoke-test)
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          & ".\dist\MobileDataBackupPro\MobileDataBackupPro.exe" --smoke-test
 
       - name: Install Inno Setup 6
         shell: pwsh

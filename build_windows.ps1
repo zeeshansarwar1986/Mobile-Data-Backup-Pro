@@ -1,7 +1,7 @@
 # Windows PowerShell Build & Installer Script for Mobile Data Backup Pro
 $ErrorActionPreference = "Stop"
 
-Write-Host "=== Mobile Data Backup Pro — Windows Build & Installer ===" -ForegroundColor Cyan
+Write-Host "=== Mobile Data Backup Pro — Windows x64 Build & Installer ===" -ForegroundColor Cyan
 
 if (-not (Test-Path ".venv")) {
     python -m venv .venv
@@ -19,10 +19,17 @@ if (-not (Test-Path "platform-tools\adb.exe")) {
 }
 
 Write-Host "Running pytest suite..." -ForegroundColor Yellow
-pytest
+pytest -v
 
-Write-Host "Building MobileDataBackupPro via PyInstaller..." -ForegroundColor Yellow
+Write-Host "Building MobileDataBackupPro (--onedir) via PyInstaller..." -ForegroundColor Yellow
 pyinstaller --clean --noconfirm mobile_backup_pro.spec
+
+Write-Host "Testing packaged executable (--smoke-test)..." -ForegroundColor Yellow
+$env:QT_QPA_PLATFORM = "offscreen"
+& ".\dist\MobileDataBackupPro\MobileDataBackupPro.exe" --smoke-test
+if ($LASTEXITCODE -ne 0) {
+    throw "Packaged executable smoke test failed with exit code $LASTEXITCODE"
+}
 
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (Test-Path $iscc) {

@@ -1,10 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
-import os
 from pathlib import Path
 
 datas = [
     ('installer/assets/app_icon.png', 'installer/assets'),
+    ('installer/assets/app_icon.ico', 'installer/assets'),
+    ('desktop/translations', 'desktop/translations'),
+    ('desktop/database/migrations', 'desktop/database/migrations'),
+    ('docs', 'docs'),
+    ('README.md', '.'),
+    ('LICENSE', '.'),
+    ('pyproject.toml', '.'),
+    ('requirements.txt', '.'),
 ]
+
 apk_path = Path('android_companion/app/build/outputs/apk/debug/app-debug.apk')
 if apk_path.exists():
     datas.append((str(apk_path), 'android_companion/app/build/outputs/apk/debug'))
@@ -16,7 +24,7 @@ a = Analysis(
     pathex=['.'],
     binaries=[],
     datas=datas,
-    hiddenimports=['PySide6', 'cryptography', 'reportlab'],
+    hiddenimports=['PySide6', 'cryptography', 'reportlab', 'sqlite3'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
