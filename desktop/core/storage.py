@@ -24,6 +24,7 @@ from .crypto import (
     sha256_file,
     verify_key_check_token,
 )
+from .database import DatabaseManager
 from .models import BackupItem, BackupManifest, ConsentRecord, DeviceInfo, utc_now_iso
 
 
@@ -33,67 +34,13 @@ class VaultStorage:
     def __init__(self, config: AppConfig) -> None:
         self.config = config
         self.config.ensure_dirs()
-        self._init_db()
+        self.db = DatabaseManager(config.db_path)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.config.db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
-
-    def _init_db(self) -> None:
-        with self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS devices (
-                    serial TEXT PRIMARY KEY,
-                    model TEXT,
-                    manufacturer TEXT,
-                    android_version TEXT,
-                    sdk_int INTEGER,
-                    last_seen TEXT,
-                    metadata_json TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS backups (
-                    backup_id TEXT PRIMARY KEY,
-                    device_serial TEXT NOT NULL,
-                    device_name TEXT,
-                    created_at TEXT NOT NULL,
-                    completed_at TEXT,
-                    encrypted INTEGER NOT NULL,
-                    status TEXT NOT NULL,
-                    total_items INTEGER DEFAULT 0,
-                    total_original_bytes INTEGER DEFAULT 0,
-                    total_stored_bytes INTEGER DEFAULT 0,
-                    vault_path TEXT NOT NULL,
-                    manifest_sha256 TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS consent_logs (
-                    consent_id TEXT PRIMARY KEY,
-                    backup_id TEXT,
-                    device_serial TEXT NOT NULL,
-                    operator_name TEXT NOT NULL,
-                    categories_json TEXT NOT NULL,
-                    encrypted_storage INTEGER NOT NULL,
-                    companion_confirmed INTEGER NOT NULL,
-                    timestamp TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS verification_logs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    backup_id TEXT NOT NULL,
-                    verified_at TEXT NOT NULL,
-                    passed INTEGER NOT NULL,
-                    verified_items INTEGER NOT NULL,
-                    total_items INTEGER NOT NULL,
-                    summary TEXT
-                );
-                """
-            )
+    def _connect(self):
+        return self.db.transaction()
 
     def upsert_device(self, device: DeviceInfo) -> None:
-        with self._connect() as conn:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO devices (serial, model, manufacturer, android_version, sdk_int, last_seen, metadata_json)
@@ -118,7 +65,7 @@ class VaultStorage:
             )
 
     def list_known_devices(self) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self.db.transaction() as conn:
             rows = conn.execute("SELECT * FROM devices ORDER BY last_seen DESC").fetchall()
             return [dict(r) for r in rows]
 
@@ -161,7 +108,7 @@ class VaultStorage:
         )
 
         self.upsert_device(device)
-        with self._connect() as conn:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO consent_logs (
@@ -182,7 +129,7 @@ class VaultStorage:
             )
             conn.execute(
                 """
-                INSERT INTO backups (
+                INSERT INTO backup_sessions (
                     backup_id, device_serial, device_name, created_at, encrypted, status, vault_path
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -196,6 +143,32 @@ class VaultStorage:
                     str(vault_dir),
                 ),
             )
+            if encrypted:
+                conn.execute(
+                    """
+                    INSERT INTO encryption_keys_metadata (
+                        key_id, backup_id, kdf_algorithm, kdf_iterations, cipher,
+                        salt_b64, key_check_token_b64, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"KEY_{backup_id}",
+                        backup_id,
+                        manifest.kdf_algorithm,
+                        manifest.kdf_iterations,
+                        manifest.cipher,
+                        salt_b64,
+                        key_check_token,
+                        manifest.created_at,
+                    ),
+                )
+        self.db.log_audit(
+            "BACKUP_STARTED",
+            backup_id=backup_id,
+            device_serial=device.serial,
+            operator_name=consent.operator_name,
+            details={"categories": categories, "encrypted": encrypted},
+        )
 
         return manifest, key
 
@@ -294,12 +267,14 @@ class VaultStorage:
         manifest_dict["manifest_sha256"] = manifest.manifest_sha256
 
         manifest_path = vault_dir / "manifest.json"
-        manifest_path.write_text(json.dumps(manifest_dict, indent=2), encoding="utf-8")
+        manifest_json_str = json.dumps(manifest_dict, indent=2)
+        manifest_path.write_text(manifest_json_str, encoding="utf-8")
 
-        with self._connect() as conn:
+        device_id = str(manifest.device.get("serial", "unknown"))
+        with self.db.transaction() as conn:
             conn.execute(
                 """
-                UPDATE backups SET
+                UPDATE backup_sessions SET
                     completed_at = ?,
                     status = ?,
                     total_items = ?,
@@ -318,6 +293,40 @@ class VaultStorage:
                     manifest.backup_id,
                 ),
             )
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO backup_manifests (backup_id, manifest_json, manifest_sha256, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (manifest.backup_id, manifest_json_str, manifest.manifest_sha256, manifest.completed_at),
+            )
+            for item in manifest.items:
+                dst_path = str(
+                    vault_dir / "payload" / (f"{item.relative_path}.enc" if item.encrypted else item.relative_path)
+                )
+                conn.execute(
+                    """
+                    INSERT INTO backup_items (
+                        backup_id, device_id, backup_timestamp, category, file_name,
+                        original_path, destination_path, file_size, sha256_hash,
+                        backup_status, encryption_status, error_message
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        manifest.backup_id,
+                        device_id,
+                        manifest.completed_at,
+                        item.category,
+                        Path(item.relative_path).name,
+                        item.relative_path,
+                        dst_path,
+                        item.original_size,
+                        item.sha256,
+                        item.status,
+                        "AES-256-GCM" if item.encrypted else "Unencrypted",
+                        item.error_message,
+                    ),
+                )
         return manifest_path
 
     def load_manifest(self, backup_id: str) -> BackupManifest:
@@ -361,9 +370,9 @@ class VaultStorage:
             return sha256_file(dst_path)
 
     def list_backups(self) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self.db.transaction() as conn:
             rows = conn.execute(
-                "SELECT * FROM backups ORDER BY created_at DESC"
+                "SELECT * FROM backup_sessions ORDER BY created_at DESC"
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -375,7 +384,7 @@ class VaultStorage:
         total_items: int,
         summary: str,
     ) -> None:
-        with self._connect() as conn:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO verification_logs (backup_id, verified_at, passed, verified_items, total_items, summary)
@@ -383,13 +392,18 @@ class VaultStorage:
                 """,
                 (backup_id, utc_now_iso(), 1 if passed else 0, verified_items, total_items, summary),
             )
+        self.db.log_audit(
+            "BACKUP_VERIFIED",
+            backup_id=backup_id,
+            details={"passed": passed, "verified_items": verified_items, "total_items": total_items},
+        )
 
     def delete_backup(self, backup_id: str) -> None:
         vault_dir = self.get_vault_dir(backup_id)
         if vault_dir.exists():
             shutil.rmtree(vault_dir)
-        with self._connect() as conn:
-            conn.execute("DELETE FROM backups WHERE backup_id = ?", (backup_id,))
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM backup_sessions WHERE backup_id = ?", (backup_id,))
             conn.execute("DELETE FROM verification_logs WHERE backup_id = ?", (backup_id,))
 
     def get_audit_logs(self) -> dict[str, list[dict[str, Any]]]:
@@ -488,10 +502,26 @@ class VaultStorage:
 
         manifest = self.load_manifest(backup_id)
         dev = manifest.device
-        with self._connect() as conn:
+        dev_serial = dev.get("serial", "unknown")
+        with self.db.transaction() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO backups (
+                INSERT OR IGNORE INTO devices (serial, model, manufacturer, android_version, sdk_int, last_seen, metadata_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dev_serial,
+                    dev.get("model", "Imported Device"),
+                    dev.get("manufacturer", "Unknown"),
+                    dev.get("android_version", "Unknown"),
+                    int(dev.get("sdk_int", 0)),
+                    manifest.created_at,
+                    json.dumps(dev),
+                ),
+            )
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO backup_sessions (
                     backup_id, device_serial, device_name, created_at, completed_at,
                     encrypted, status, total_items, total_original_bytes, total_stored_bytes,
                     vault_path, manifest_sha256
@@ -499,7 +529,7 @@ class VaultStorage:
                 """,
                 (
                     manifest.backup_id,
-                    dev.get("serial", "unknown"),
+                    dev_serial,
                     dev.get("model", "Imported Device"),
                     manifest.created_at,
                     manifest.completed_at,
