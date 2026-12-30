@@ -42,8 +42,8 @@ jobs:
           $installedExe = "C:\Program Files\Mobile Data Backup Pro\MobileDataBackupPro.exe"
           if (-not (Test-Path $installedExe)) { throw "Installed exe missing at $installedExe" }
           $env:QT_QPA_PLATFORM = "offscreen"
-          & $installedExe --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "Installed exe smoke test failed" }
+          $p = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installed exe smoke test failed with $($p.ExitCode)" }
 
           # Test upgrade re-run
           Start-Process -FilePath $installer -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait

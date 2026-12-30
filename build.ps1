@@ -58,9 +58,9 @@ if (-not (Test-Path $exePath)) {
     throw "Expected executable not found at $exePath"
 }
 $env:QT_QPA_PLATFORM = "offscreen"
-& $exePath --smoke-test
-if ($LASTEXITCODE -ne 0) {
-    throw "Packaged executable smoke test failed."
+$p = Start-Process -FilePath $exePath -ArgumentList "--smoke-test" -Wait -PassThru
+if ($p.ExitCode -ne 0) {
+    throw "Packaged executable smoke test failed with exit code $($p.ExitCode)"
 }
 Write-Host "[7/10] Executable verified: $exePath" -ForegroundColor Green
 
