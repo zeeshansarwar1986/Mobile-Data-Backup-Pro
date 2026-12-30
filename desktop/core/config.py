@@ -19,12 +19,19 @@ def get_app_data_dir() -> Path:
     return path
 
 
+def _bundle_root() -> Path:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parents[2]
+
+
 def resolve_adb_path() -> str:
     """Locate ADB Platform Tools executable (bundled, PATH, or standard Android SDK location)."""
     import shutil
 
     exe_name = "adb.exe" if sys.platform == "win32" else "adb"
-    bundled = Path(__file__).resolve().parents[2] / "platform-tools" / exe_name
+    bundled = _bundle_root() / "platform-tools" / exe_name
     if bundled.exists():
         return str(bundled)
     on_path = shutil.which(exe_name)
@@ -60,7 +67,7 @@ class AppConfig:
     reports_root: Path = field(default_factory=lambda: get_default_backup_root() / "Reports")
     db_path: Path = field(default_factory=lambda: get_app_data_dir() / "mdb_pro.sqlite3")
     companion_apk_path: Path = field(
-        default_factory=lambda: Path(__file__).resolve().parents[2]
+        default_factory=lambda: _bundle_root()
         / "android_companion"
         / "app"
         / "build"

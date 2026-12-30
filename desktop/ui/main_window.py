@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
         self.dashboard_view.action_restore.connect(lambda: self._navigate_to(6))
         self.backup_view.backup_completed.connect(self._on_backup_completed)
         self.restore_view.vaults_changed.connect(self.refresh_all)
+        self.settings_view.settings_saved.connect(self.backup_view.sync_config)
 
         self.tray_icon = QSystemTrayIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_DriveHDIcon), self

@@ -181,11 +181,13 @@ class BackupView(QWidget):
         sec_title.setObjectName("SectionTitle")
         sec_l.addWidget(sec_title)
 
+        db = self.manager.storage.db
         self.incremental_check = QCheckBox("Incremental Backup (skip unchanged files)")
         self.incremental_check.setChecked(True)
         self.dedup_check = QCheckBox("Duplicate Detection (SHA-256 deduplication)")
-        self.dedup_check.setChecked(True)
+        self.dedup_check.setChecked(db.get_setting("default_dedup", "1") == "1")
         self.auto_connect_check = QCheckBox("Auto-backup when authorized device connects")
+        self.auto_connect_check.setChecked(db.get_setting("auto_backup_connect", "0") == "1")
         self.scheduled_check = QCheckBox("Enable Scheduled Backup (hours):")
         sched_row = QHBoxLayout()
         sched_row.addWidget(self.scheduled_check)
@@ -201,7 +203,7 @@ class BackupView(QWidget):
         sec_l.addLayout(sched_row)
 
         self.encrypt_check = QCheckBox("Encrypt Backup Vault (AES-256-GCM)")
-        self.encrypt_check.setChecked(True)
+        self.encrypt_check.setChecked(db.get_setting("default_encrypted", "1") == "1")
         sec_l.addWidget(self.encrypt_check)
 
         sec_l.addWidget(QLabel("Vault Password:"))
@@ -297,6 +299,9 @@ class BackupView(QWidget):
             self.manager.config.ensure_dirs()
             self.manager.storage.db.set_setting("vault_root", str(p))
 
+    def sync_config(self) -> None:
+        self.dest_edit.setText(str(self.manager.config.vault_root))
+
     def _on_start(self) -> None:
         if self.dest_edit.text().strip():
             self._apply_destination_dir(self.dest_edit.text())
@@ -317,7 +322,13 @@ class BackupView(QWidget):
             pw1 = self.pass_input.text()
             pw2 = self.pass_confirm.text()
             if len(pw1) < 6:
-                QMessageBox.warning(self, "Weak Password", "Enter a password of at least 6 characters.")
+                QMessageBox.warning(
+                    self,
+                    "Vault Password Required",
+                    "Encrypt Backup Vault (AES-256-GCM) is enabled.\n\n"
+                    "Enter a password of at least 6 characters in 'Vault Password' and 'Confirm Password',\n"
+                    "or uncheck 'Encrypt Backup Vault' for an unencrypted backup.",
+                )
                 return
             if pw1 != pw2:
                 QMessageBox.warning(self, "Mismatch", "Passwords do not match.")

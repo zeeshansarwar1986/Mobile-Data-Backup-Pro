@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -200,6 +201,8 @@ class SecurityCenterView(QWidget):
 
 class SettingsView(QWidget):
     """Comprehensive application settings persisted in SQLite user_settings."""
+
+    settings_saved = Signal()
 
     def __init__(self, config: AppConfig, toggle_theme_cb, parent=None) -> None:
         super().__init__(parent)
@@ -459,6 +462,7 @@ class SettingsView(QWidget):
         self.db.set_setting("notifications_enabled", "1" if self.notify_check.isChecked() else "0")
         self.db.set_setting("file_filters_exclude", self.filter_edit.text().strip())
         self.db.log_audit("SETTINGS_UPDATED", details={"language": self.lang_combo.currentText()})
+        self.settings_saved.emit()
         QMessageBox.information(self, "Settings Saved", "All settings saved to SQLite.")
 
 

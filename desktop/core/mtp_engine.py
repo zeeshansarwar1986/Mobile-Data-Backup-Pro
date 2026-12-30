@@ -115,17 +115,19 @@ class MtpEngine:
         subfolders: list[str],
         local_staging_dir: Path,
     ) -> list[Path]:
-        folders_json = json.dumps(subfolders)
+        folders_json = json.dumps(subfolders).replace("'", "''")
+        safe_dev_id = device.device_id.replace("'", "''")
+        safe_dest = str(local_staging_dir).replace("'", "''")
         ps_script = f"""
         $shell = New-Object -ComObject Shell.Application
         $computer = $shell.NameSpace(17)
         $target = $null
         foreach ($item in $computer.Items()) {{
-            if ($item.Path -eq '{device.device_id}') {{ $target = $item; break }}
+            if ($item.Path -eq '{safe_dev_id}') {{ $target = $item; break }}
         }}
         if ($null -eq $target) {{ exit 1 }}
         $wanted = '{folders_json}' | ConvertFrom-Json
-        $destRoot = '{str(local_staging_dir)}'
+        $destRoot = '{safe_dest}'
         foreach ($storage in $target.GetFolder.Items()) {{
             if ($storage.IsFolder) {{
                 foreach ($sub in $storage.GetFolder.Items()) {{
