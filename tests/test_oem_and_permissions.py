@@ -29,7 +29,7 @@ def test_oem_manufacturer_device_detection(
 ) -> None:
     engine = AdbEngine(adb_path="adb")
 
-    def fake_run(cmd, capture_output, text, encoding, errors, timeout):
+    def fake_run(cmd, *args, **kwargs):
         args = cmd[1:]
         if args == ["devices", "-l"]:
             return subprocess.CompletedProcess(

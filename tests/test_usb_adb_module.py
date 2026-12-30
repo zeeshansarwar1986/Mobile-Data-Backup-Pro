@@ -31,7 +31,7 @@ def test_device_info_masked_serial_and_statuses() -> None:
 def test_adb_engine_multiple_devices_and_states(tmp_path: Path) -> None:
     engine = AdbEngine(adb_path="adb")
 
-    def fake_run(cmd, capture_output, text, encoding, errors, timeout):
+    def fake_run(cmd, *args, **kwargs):
         args = cmd[1:]
         if args == ["devices", "-l"]:
             out = (
