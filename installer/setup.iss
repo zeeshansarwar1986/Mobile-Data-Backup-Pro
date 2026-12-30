@@ -1,6 +1,6 @@
 ; Inno Setup Script for Mobile Data Backup Pro (Windows 10 / Windows 11 x64)
 #define MyAppName "Mobile Data Backup Pro"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "Mobile Data Backup Pro"
 #define MyAppExeName "MobileDataBackupPro.exe"
 
@@ -10,7 +10,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.0.2.0
+VersionInfoVersion=1.0.3.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Authorized Android USB Backup, Verification, and Restore
 MinVersion=10.0

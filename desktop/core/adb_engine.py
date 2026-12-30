@@ -166,7 +166,7 @@ class AdbEngine:
             timeout=10,
         )
 
-    def list_remote_files(self, serial: str, remote_dirs: list[str], max_files: int = 5000) -> list[str]:
+    def list_remote_files(self, serial: str, remote_dirs: list[str], max_files: int = 50000) -> list[str]:
         files: list[str] = []
         for rdir in remote_dirs:
             proc = self._run(

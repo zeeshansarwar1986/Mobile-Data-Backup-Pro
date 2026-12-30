@@ -452,7 +452,7 @@ class BackupManager:
         pause_wait: Callable[[], None] | None,
     ) -> None:
         if device.adb_state == "device":
-            remote_files = self.adb.list_remote_files(device.serial, remote_dirs, max_files=2000)
+            remote_files = self.adb.list_remote_files(device.serial, remote_dirs, max_files=50000)
             if not remote_files:
                 manifest.warnings.append(f"No files found in {', '.join(remote_dirs)} via ADB.")
                 return
