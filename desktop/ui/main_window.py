@@ -38,11 +38,12 @@ from desktop.ui.theme import DARK_QSS, LIGHT_QSS
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, config: AppConfig | None = None) -> None:
+    def __init__(self, config: AppConfig | None = None, skip_scan: bool = False) -> None:
         super().__init__()
         self.config = config or AppConfig()
         self.config.ensure_dirs()
         self._is_dark = True
+        self._skip_scan = skip_scan
         self._fade_anim: QPropertyAnimation | None = None
 
         self.storage = VaultStorage(self.config)
@@ -273,7 +274,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"USB Scan complete: {len(devices)} device(s) detected.")
 
     def refresh_all(self) -> None:
-        devices = self.devices_view.scan_devices()
+        devices = [] if self._skip_scan else self.devices_view.scan_devices()
         self.dashboard_view.refresh(devices)
         self.device_info_view.set_devices(devices)
         self.restore_view.refresh()

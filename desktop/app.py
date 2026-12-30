@@ -44,7 +44,7 @@ def run_app(argv: list[str] | None = None, skip_wizard: bool = False) -> int:
         config.vault_root = Path(saved_vault)
         config.ensure_dirs()
 
-    window = MainWindow(config)
+    window = MainWindow(config, skip_scan=smoke_test)
     if smoke_test:
         print(f"SMOKE_TEST_OK: {window.windowTitle()} | Tables: {len(db.list_tables())}")
         return 0
