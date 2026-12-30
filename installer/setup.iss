@@ -69,7 +69,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDataDir, BackupDir: String;
 begin
-  if CurUninstallStep = usPostUninstall then
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
   begin
     AppDataDir := ExpandConstant('{localappdata}\MobileDataBackupPro');
     BackupDir := ExpandConstant('{userdocs}\MobileDataBackupPro');
