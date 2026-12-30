@@ -507,6 +507,11 @@ class BackupManager:
                 target = mtp_devs[0]
             if target:
                 copied = self.mtp.copy_folder_from_mtp(target, mtp_folders, staging_dir)
+                if not copied:
+                    manifest.warnings.append(
+                        f"No files copied for '{category}' via MTP. Unlock phone screen, ensure USB File Transfer (MTP) is active, or enable USB Debugging (ADB)."
+                    )
+                    return
                 state["total_files"] += len(copied)
                 for fpath in copied:
                     if pause_wait:

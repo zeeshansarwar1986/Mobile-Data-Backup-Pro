@@ -128,25 +128,28 @@ class MtpEngine:
         if ($null -eq $target) {{ exit 1 }}
         $wanted = '{folders_json}' | ConvertFrom-Json
         $destRoot = '{safe_dest}'
-        foreach ($storage in $target.GetFolder.Items()) {{
+        New-Item -ItemType Directory -Force -Path $destRoot | Out-Null
+        $destRootNs = $shell.NameSpace($destRoot)
+        $targetFolder = $target.GetFolder()
+        if ($null -eq $targetFolder) {{ exit 2 }}
+        foreach ($storage in $targetFolder.Items()) {{
             if ($storage.IsFolder) {{
-                foreach ($sub in $storage.GetFolder.Items()) {{
+                $storageFolder = $storage.GetFolder()
+                if ($null -eq $storageFolder) {{ continue }}
+                foreach ($sub in $storageFolder.Items()) {{
                     if ($wanted -contains $sub.Name -and $sub.IsFolder) {{
-                        $outDir = Join-Path $destRoot $sub.Name
-                        New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-                        $destNs = $shell.NameSpace($outDir)
-                        $destNs.CopyHere($sub.GetFolder.Items(), 16)
+                        $destRootNs.CopyHere($sub, 20)
                     }}
                 }}
             }}
         }}
         """
         try:
-            kw = {"capture_output": True, "text": True, "timeout": 180}
+            kw = {"capture_output": True, "text": True, "timeout": 300}
             if sys.platform == "win32":
                 kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+                ["powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", ps_script],
                 **kw,
             )
         except Exception:
