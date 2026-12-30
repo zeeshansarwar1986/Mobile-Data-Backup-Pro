@@ -79,7 +79,14 @@ class BackupVerifier:
                 except CryptoError:
                     corrupted.append(item.relative_path)
             else:
-                src = vault_dir / "payload" / item.relative_path
+                cat_dir = self.storage._structured_category_dir(item.category, item.relative_path)
+                structured = vault_dir / cat_dir / item.relative_path
+                direct = vault_dir / item.relative_path
+                src = (
+                    structured
+                    if structured.exists()
+                    else (direct if direct.exists() else (vault_dir / "payload" / item.relative_path))
+                )
                 if not src.exists():
                     missing.append(item.relative_path)
                     continue

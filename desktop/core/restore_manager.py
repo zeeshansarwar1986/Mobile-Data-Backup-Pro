@@ -204,9 +204,13 @@ class RestoreManager:
                         DataCategory.AUDIO_MUSIC.value,
                         DataCategory.WHATSAPP_MEDIA.value,
                     ):
-                        parts = item.relative_path.split("/", 1)
-                        sub = parts[1] if len(parts) > 1 else item.relative_path
-                        remote_path = ("/" + sub) if sub.startswith("sdcard/") else ("/sdcard/" + sub)
+                        if "sdcard/" in item.relative_path:
+                            sub = item.relative_path.split("sdcard/", 1)[1]
+                            remote_path = "/sdcard/" + sub
+                        else:
+                            parts = item.relative_path.split("/", 1)
+                            sub = parts[1] if len(parts) > 1 else item.relative_path
+                            remote_path = "/sdcard/" + sub
 
                         if not overwrite and self.adb.remote_file_exists(device.serial, remote_path):
                             result.skipped_items += 1

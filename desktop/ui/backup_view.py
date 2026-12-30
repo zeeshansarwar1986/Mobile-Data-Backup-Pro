@@ -202,7 +202,9 @@ class BackupView(QWidget):
         sec_l.addWidget(self.auto_connect_check)
         sec_l.addLayout(sched_row)
 
-        self.encrypt_check = QCheckBox("Encrypt Backup Vault (AES-256-GCM)")
+        self.encrypt_check = QCheckBox(
+            "Encrypt Backup Vault (AES-256-GCM) — uncheck for Direct Plain File Copy"
+        )
         self.encrypt_check.setChecked(db.get_setting("default_encrypted", "1") == "1")
         sec_l.addWidget(self.encrypt_check)
 

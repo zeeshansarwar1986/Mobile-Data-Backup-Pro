@@ -292,7 +292,8 @@ class VaultStorage:
                 status="ok",
             )
         else:
-            dst = vault_dir / "payload" / clean_rel
+            cat_dir = self._structured_category_dir(category, clean_rel)
+            dst = vault_dir / cat_dir / clean_rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_path, dst)
             plain_sha = sha256_file(dst)
@@ -428,7 +429,14 @@ class VaultStorage:
             aad = item.relative_path.encode("utf-8")
             return decrypt_file(src, dst_path, key, item.nonce_b64, aad=aad)
         else:
-            src = vault_dir / "payload" / item.relative_path
+            cat_dir = self._structured_category_dir(item.category, item.relative_path)
+            structured = vault_dir / cat_dir / item.relative_path
+            direct = vault_dir / item.relative_path
+            src = (
+                structured
+                if structured.exists()
+                else (direct if direct.exists() else (vault_dir / "payload" / item.relative_path))
+            )
             dst_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst_path)
             return sha256_file(dst_path)
